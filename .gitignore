@@ -1,0 +1,16 @@
+node_modules/
+*.env
+!*.env.example
+*.key
+*.enc
+*.hmac
+*.meta
+*.tar.gz
+*.db
+*.db-wal
+*.bak.*
+backups/
+.opencode/
+service.json
+dist/
+__pycache__/

@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# new-lab-project <name> [--no-launch]
+#
+# Create an isolated per-project workspace under PROJECTS_ROOT, initialise it
+# as a git repository on branch "main", seed minimal OpenCode state, and
+# (unless --no-launch is given) exec OpenCode inside it. The global
+# auto-approval flag is only passed when the installed binary advertises it
+# in its --help output; otherwise OpenCode is launched plainly with a warning
+# (zero-prompt behaviour then comes from permission."*": "allow").
+set -euo pipefail
+set +x
+umask 022
+
+die() {
+  printf 'new-lab-project: error: %s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  printf 'Usage: %s <name> [--no-launch]\n' "$0" >&2
+  printf '  name            ^[a-z0-9][a-z0-9-]{0,39}$\n' >&2
+  printf '  --no-launch     create the workspace and exit without launching OpenCode\n' >&2
+  printf '  PROJECTS_ROOT   parent directory (default: $HOME/projects)\n' >&2
+}
+
+# Effective home: honour $HOME (tests redirect it), fall back to passwd entry.
+current_user="$(id -un)"
+HOME_DIR="${HOME:-}"
+if [[ -z "$HOME_DIR" ]]; then
+  HOME_DIR="$(getent passwd "$current_user" 2>/dev/null | cut -d: -f6 || true)"
+fi
+[[ -n "$HOME_DIR" ]] || die "cannot determine home directory"
+
+NAME=""
+NO_LAUNCH=0
+for arg in "$@"; do
+  case "$arg" in
+    --no-launch) NO_LAUNCH=1 ;;
+    -h|--help) usage; exit 0 ;;
+    --*) usage; die "unknown option: $arg" ;;
+    *)
+      [[ -z "$NAME" ]] || { usage; die "exactly one project name is required"; }
+      NAME="$arg"
+      ;;
+  esac
+done
+[[ -n "$NAME" ]] || { usage; die "project name is required"; }
+
+[[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] \
+  || die "invalid project name (use ^[a-z0-9][a-z0-9-]{0,39}$)"
+
+PROJECTS_ROOT="${PROJECTS_ROOT:-$HOME_DIR/projects}"
+
+# --- Validate PROJECTS_ROOT (review R-13) -----------------------------------
+[[ -n "$PROJECTS_ROOT" ]] || die "PROJECTS_ROOT must not be empty"
+[[ "$PROJECTS_ROOT" == /* ]] || die "PROJECTS_ROOT must be an absolute path"
+[[ "$PROJECTS_ROOT" != "/" ]] || die "PROJECTS_ROOT must not be /"
+[[ "$PROJECTS_ROOT" != *".."* ]] || die "PROJECTS_ROOT must not contain .."
+if [[ "$PROJECTS_ROOT" =~ [[:cntrl:]] ]]; then
+  die "PROJECTS_ROOT contains control characters"
+fi
+for forbidden in /etc /usr /bin "$HOME_DIR/.config"; do
+  if [[ "$PROJECTS_ROOT" == "$forbidden" || "$PROJECTS_ROOT" == "$forbidden"/* ]]; then
+    die "PROJECTS_ROOT must not be inside $forbidden"
+  fi
+done
+
+TARGET="$PROJECTS_ROOT/$NAME"
+if [[ -e "$TARGET" || -L "$TARGET" ]]; then
+  die "target already exists: $TARGET"
+fi
+
+command -v git >/dev/null 2>&1 || die "git is required but was not found in PATH"
+
+mkdir -p -- "$PROJECTS_ROOT"
+mkdir -- "$TARGET"
+
+git -C "$TARGET" init -b main >/dev/null
+
+mkdir -p -- "$TARGET/.opencode"
+{
+  printf '%s\n' \
+    'node_modules/' \
+    '*.env' \
+    '!*.env.example' \
+    '*.key' \
+    '*.enc' \
+    '*.hmac' \
+    '*.meta' \
+    '*.tar.gz' \
+    '*.db' \
+    '*.db-wal' \
+    'dist/' \
+    '__pycache__/' \
+    '.opencode/'
+} > "$TARGET/.gitignore"
+
+printf 'new-lab-project: created %s\n' "$TARGET"
+
+if [[ "$NO_LAUNCH" -eq 1 ]]; then
+  exit 0
+fi
+
+OPENCODE_BIN="$(command -v opencode || true)"
+if [[ -z "$OPENCODE_BIN" ]]; then
+  printf 'new-lab-project: warning: opencode not found in PATH; workspace created but not launched\n' >&2
+  exit 1
+fi
+
+# Capture-first probe anchored to a flag at the start of a help line. Piping
+# the binary straight into grep would lose under pipefail via SIGPIPE
+# (review B-07).
+help_text="$("$OPENCODE_BIN" --help 2>&1 || true)"
+cd "$TARGET"
+if grep -Eq '^[[:space:]]+--auto([[:space:]]|,|$)' <<<"$help_text"; then
+  exec "$OPENCODE_BIN" --auto
+else
+  printf 'new-lab-project: warning: this opencode build does not advertise a global auto flag; launching plain opencode (zero-prompt comes from permission config)\n' >&2
+  exec "$OPENCODE_BIN"
+fi

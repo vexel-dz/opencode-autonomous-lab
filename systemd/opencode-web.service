@@ -1,0 +1,25 @@
+[Unit]
+Description=OpenCode autonomous lab server
+After=network.target docker.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=@SERVICE_USER@
+WorkingDirectory=@SERVICE_WORKDIR@
+EnvironmentFile=@OPENCODE_HOME@/opencode.env
+ExecStart=@OPENCODE_BIN@ serve --port @PORT@ --hostname @HOSTNAME@@AUTO_FLAG@
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

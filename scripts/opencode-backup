@@ -1,0 +1,517 @@
+#!/usr/bin/env bash
+# opencode-backup — encrypted disaster-recovery backup for the OpenCode lab.
+#
+# Commands:
+#   opencode-backup backup
+#   opencode-backup restore <archive.enc> [--force] [--allow-legacy-archive]
+#   opencode-backup list
+#   opencode-backup verify <archive.enc>
+#
+# New archives are AES-256-CBC encrypted with openssl enc (PBKDF2, random
+# salt, 600000 iterations) because that stays restorable for archives made by
+# earlier versions of this tool. CBC alone is unauthenticated, so every new
+# archive also gets an HMAC-SHA256 sidecar (<archive>.hmac) and a small
+# metadata sidecar (<archive>.meta) recording the iteration count. The MAC
+# key is derived from the backup key with the domain string "ocbk-mac-v1"
+# (see derive_mac_key). verify recomputes the MAC and lists the decrypted
+# tar; restore refuses to extract anything whose MAC does not verify.
+#
+# Legacy archives (no .hmac sidecar, written with the old default iteration
+# count) are refused unless --allow-legacy-archive is passed to restore, and
+# always produce a warning because their integrity cannot be checked.
+#
+# Environment:
+#   BACKUP_DIR              output directory (default: $HOME/.local/share/opencode-backups)
+#   BACKUP_KEY_FILE         key file (default: $HOME/.config/opencode-backup/backup.key)
+#   BACKUP_RETENTION_DAYS   prune archives older than this many days (default: 14)
+#   BACKUP_INCLUDE_DATA=1   also archive $HOME/.local/share/opencode (session data)
+#   BACKUP_SYNC_REPO        optional owner/repo of a PRIVATE repo to snapshot-sync to
+set -euo pipefail
+set +x
+umask 077
+
+die() {
+  printf 'opencode-backup: error: %s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  printf 'Usage:\n' >&2
+  printf '  %s backup\n' "$0" >&2
+  printf '  %s restore <archive.enc> [--force] [--allow-legacy-archive]\n' "$0" >&2
+  printf '  %s list\n' "$0" >&2
+  printf '  %s verify <archive.enc>\n' "$0" >&2
+}
+
+cleanup_work() {
+  if [[ -n "${WORK_TMP:-}" && -d "${WORK_TMP:-}" ]]; then
+    rm -rf -- "$WORK_TMP"
+  fi
+}
+trap cleanup_work EXIT
+WORK_TMP=""
+
+init_work() {
+  if [[ -z "$WORK_TMP" ]]; then
+    WORK_TMP="$(mktemp -d)"
+  fi
+}
+
+# --- Constants and environment ----------------------------------------------
+ITERATIONS=600000
+LEGACY_ITERATIONS=10000
+CIPHER="aes-256-cbc"
+
+current_user="$(id -un)"
+HOME_DIR="${HOME:-}"
+if [[ -z "$HOME_DIR" ]]; then
+  HOME_DIR="$(getent passwd "$current_user" 2>/dev/null | cut -d: -f6 || true)"
+fi
+[[ -n "$HOME_DIR" ]] || die "cannot determine home directory"
+
+BACKUP_DIR="${BACKUP_DIR:-$HOME_DIR/.local/share/opencode-backups}"
+KEY_FILE="${BACKUP_KEY_FILE:-$HOME_DIR/.config/opencode-backup/backup.key}"
+RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
+INCLUDE_DATA="${BACKUP_INCLUDE_DATA:-0}"
+SYNC_REPO="${BACKUP_SYNC_REPO:-}"
+
+validate_abs_path() {
+  local name="$1" val="$2"
+  [[ -n "$val" ]] || die "$name must not be empty"
+  [[ "$val" == /* ]] || die "$name must be an absolute path"
+  [[ "$val" != *".."* ]] || die "$name must not contain .."
+  if [[ "$val" =~ [[:cntrl:]] ]]; then
+    die "$name contains control characters"
+  fi
+}
+
+validate_abs_path "BACKUP_DIR" "$BACKUP_DIR"
+validate_abs_path "BACKUP_KEY_FILE" "$KEY_FILE"
+[[ "$RETENTION_DAYS" =~ ^[0-9]+$ ]] || die "BACKUP_RETENTION_DAYS must be a non-negative integer"
+
+is_truthy() {
+  case "${1:-}" in
+    1|true|TRUE|yes|YES) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# --- Key handling -------------------------------------------------------------
+ensure_key() {
+  local key_dir tmp_key perm perm_val
+  key_dir="$(dirname -- "$KEY_FILE")"
+  mkdir -p -- "$key_dir"
+  chmod 700 "$key_dir" 2>/dev/null || true
+
+  # The key must never live inside a tree that gets archived.
+  case "$KEY_FILE" in
+    "$HOME_DIR/.config/opencode"/*|"$HOME_DIR/.local/share/opencode"/*)
+      die "BACKUP_KEY_FILE must be outside the archived OpenCode directories"
+      ;;
+  esac
+
+  if [[ -L "$KEY_FILE" ]]; then
+    die "key file is a symlink; refusing to use it: $KEY_FILE"
+  fi
+  if [[ -e "$KEY_FILE" ]]; then
+    [[ -f "$KEY_FILE" ]] || die "key file is not a regular file: $KEY_FILE"
+    perm="$(stat -c %a -- "$KEY_FILE")"
+    perm_val=$((8#$perm))
+    if (( perm_val & 8#077 )); then
+      die "key file is group/other accessible; refusing to run (chmod 600 $KEY_FILE)"
+    fi
+    [[ -s "$KEY_FILE" ]] || die "key file is empty: $KEY_FILE"
+    return 0
+  fi
+
+  tmp_key="$(mktemp "$key_dir/.backup.key.XXXXXX")"
+  openssl rand -hex 32 > "$tmp_key"
+  chmod 600 "$tmp_key"
+  mv -- "$tmp_key" "$KEY_FILE"
+  chmod 600 "$KEY_FILE"
+  printf 'opencode-backup: generated new key file %s\n' "$KEY_FILE" >&2
+}
+
+hex_encode() {
+  if command -v xxd >/dev/null 2>&1; then
+    xxd -p -c 64
+  else
+    od -An -tx1 | tr -d ' \n'
+  fi
+}
+
+# Domain-separated MAC key derivation (review B-03):
+#   MAC_KEY = hex( HMAC-SHA256(key = backup key file contents,
+#                               msg = "ocbk-mac-v1") )
+derive_mac_key() {
+  local key_material
+  key_material="$(cat -- "$KEY_FILE")"
+  printf 'ocbk-mac-v1' | openssl dgst -sha256 -hmac "$key_material" -binary | hex_encode
+}
+
+compute_mac_to_file() {
+  local enc_file="$1" out_file="$2" mac_key
+  mac_key="$(derive_mac_key)"
+  openssl dgst -sha256 -hmac "$mac_key" -binary "$enc_file" > "$out_file"
+}
+
+verify_mac() {
+  local enc_file="$1" computed
+  computed="$(mktemp "$WORK_TMP/mac.XXXXXX")"
+  compute_mac_to_file "$enc_file" "$computed"
+  chmod 600 "$computed"
+  cmp -s "$computed" "$enc_file.hmac"
+}
+
+read_meta_iter() {
+  local meta_file="$1" line key val iter=""
+  while IFS='=' read -r key val || [[ -n "${key:-}" ]]; do
+    val="${val%$'\r'}"
+    if [[ "$key" == "iter" ]]; then
+      iter="$val"
+    fi
+  done < "$meta_file"
+  [[ "$iter" =~ ^[0-9]+$ ]] || die "metadata file has no valid iter value: $meta_file"
+  printf '%s' "$iter"
+}
+
+decrypt_archive() {
+  local enc_file="$1" iter="$2" plain_out="$3"
+  if ! openssl enc -d -"$CIPHER" -pbkdf2 -salt -iter "$iter" \
+      -pass "file:$KEY_FILE" -in "$enc_file" -out "$plain_out" >/dev/null 2>&1; then
+    die "decryption failed (wrong key or corrupt archive): ${enc_file##*/}"
+  fi
+}
+
+resolve_archive_file() {
+  local arg="$1"
+  if [[ -f "$arg" ]]; then
+    printf '%s' "$arg"
+    return 0
+  fi
+  if [[ -f "$BACKUP_DIR/${arg##*/}" ]]; then
+    printf '%s' "$BACKUP_DIR/${arg##*/}"
+    return 0
+  fi
+  die "archive not found: $arg"
+}
+
+# Reject absolute members, parent traversal, special files, and links whose
+# targets escape the staging area. Runs on the decrypted tar before anything
+# is extracted into a target directory.
+validate_archive_contents() {
+  local plain="$1" names tv line member target first_char
+  names="$(tar -tzf "$plain" 2>/dev/null)" || die "archive is not a readable tar.gz"
+  [[ -n "$names" ]] || die "archive is empty"
+  while IFS= read -r member; do
+    [[ -n "$member" ]] || continue
+    [[ "$member" != /* ]] || die "archive member has an absolute path: $member"
+    if [[ "$member" =~ (^|/)\.\.(/|$) ]]; then
+      die "archive member escapes its directory: $member"
+    fi
+  done <<<"$names"
+
+  tv="$(tar -tvzf "$plain" 2>/dev/null)" || die "archive listing failed"
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    first_char="${line:0:1}"
+    case "$first_char" in
+      b|c|p) die "archive contains a special file member" ;;
+    esac
+    target=""
+    if [[ "$line" == *" -> "* ]]; then
+      target="${line##* -> }"
+    elif [[ "$line" == *" => "* ]]; then
+      target="${line##* => }"
+    fi
+    [[ -n "$target" ]] || continue
+    [[ "$target" != /* ]] || die "archive link points to an absolute path: $target"
+    if [[ "$target" =~ (^|/)\.\.(/|$) ]]; then
+      die "archive link escapes its directory: $target"
+    fi
+  done <<<"$tv"
+}
+
+prune_backups() {
+  local cutoff_minutes old
+  cutoff_minutes=$((RETENTION_DAYS * 1440))
+  while IFS= read -r -d '' old; do
+    rm -f -- "$old" "$old.hmac" "$old.meta"
+    printf 'opencode-backup: pruned old archive %s\n' "${old##*/}" >&2
+  done < <(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'opencode-lab-*.tar.gz.enc' -mmin +"$cutoff_minutes" -print0 2>/dev/null || true)
+}
+
+# --- Optional private GitHub snapshot sync ------------------------------------
+# Snapshot semantics: every run builds a FRESH single-commit repository
+# containing only the newest archive (plus its .hmac/.meta sidecars) and
+# force-pushes it to the "backup" branch. The remote branch therefore never
+# accumulates history, so local retention pruning is not defeated by an
+# ever-growing remote history. Caveat: force-pushing replaces the branch,
+# but the hosting provider may keep unreachable objects for a while under
+# its own retention/GC policy; treat a force-push as "no longer referenced",
+# not as a guaranteed cryptographic erasure. The backup key is never synced.
+# The token is obtained only through the gh credential helper and never
+# appears in any URL, git config, or process argument of ours.
+sync_preflight() {
+  local private
+  [[ -n "$SYNC_REPO" ]] || return 0
+  [[ "$SYNC_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
+    || die "BACKUP_SYNC_REPO must have the form owner/repo"
+  command -v gh >/dev/null 2>&1 || die "BACKUP_SYNC_REPO is set but gh was not found"
+  command -v git >/dev/null 2>&1 || die "BACKUP_SYNC_REPO is set but git was not found"
+  private="$(gh api "repos/$SYNC_REPO" --jq '.private' 2>/dev/null || true)"
+  [[ "$private" == "true" ]] \
+    || die "backup sync refused: repository $SYNC_REPO is not private (or not accessible)"
+}
+
+do_sync() {
+  local enc_file="$1" stamp="$2" repo_dir base
+  repo_dir="$WORK_TMP/sync-repo"
+  mkdir -p -- "$repo_dir"
+  git init -b backup "$repo_dir" >/dev/null 2>&1 || die "backup sync failed: git init"
+  for f in "$enc_file" "$enc_file.hmac" "$enc_file.meta"; do
+    [[ -f "$f" ]] || die "backup sync failed: missing sidecar ${f##*/}"
+    cp -- "$f" "$repo_dir/${f##*/}"
+  done
+  base="${enc_file##*/}"
+  git -C "$repo_dir" add -- "$base" "$base.hmac" "$base.meta" \
+    || die "backup sync failed: git add"
+  git -C "$repo_dir" -c user.name="opencode-backup" -c user.email="opencode-backup@localhost" \
+    commit -m "encrypted backup snapshot $stamp" >/dev/null 2>&1 \
+    || die "backup sync failed: git commit"
+  git -C "$repo_dir" -c credential.helper='!gh auth git-credential' \
+    push --force "https://github.com/$SYNC_REPO.git" backup:backup >/dev/null 2>&1 \
+    || die "backup sync failed: git push"
+  printf 'opencode-backup: synced snapshot to private repository %s (branch backup)\n' "$SYNC_REPO"
+}
+
+# --- Commands -------------------------------------------------------------------
+do_backup() {
+  local src_config src_data archive stamp out tmp_enc tmp_mac tmp_meta counter
+  local -a tar_members tar_excludes
+  ensure_key
+  sync_preflight
+
+  src_config="$HOME_DIR/.config/opencode"
+  src_data="$HOME_DIR/.local/share/opencode"
+  [[ -d "$src_config" ]] || die "OpenCode config directory not found: $src_config"
+
+  install -d -m 700 -- "$BACKUP_DIR"
+  init_work
+  archive="$WORK_TMP/archive.tar.gz"
+
+  tar_excludes=(
+    --exclude='node_modules' --exclude='*/node_modules'
+    --exclude='*.db-wal' --exclude='*/*.db-wal'
+    --exclude='*.log' --exclude='*/*.log'
+  )
+  tar_members=(.config/opencode)
+  if is_truthy "$INCLUDE_DATA"; then
+    if [[ -d "$src_data" ]]; then
+      tar_members+=(".local/share/opencode")
+    else
+      printf 'opencode-backup: warning: BACKUP_INCLUDE_DATA=1 but %s does not exist; skipping\n' "$src_data" >&2
+    fi
+  fi
+
+  tar -czf "$archive" -C "$HOME_DIR" "${tar_excludes[@]}" "${tar_members[@]}" \
+    || die "failed to create archive of $src_config"
+
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  out="$BACKUP_DIR/opencode-lab-$stamp.tar.gz.enc"
+  counter=0
+  while [[ -e "$out" ]]; do
+    counter=$((counter + 1))
+    out="$BACKUP_DIR/opencode-lab-$stamp-$counter.tar.gz.enc"
+  done
+
+  tmp_enc="$WORK_TMP/out.enc"
+  openssl enc -"$CIPHER" -pbkdf2 -salt -iter "$ITERATIONS" \
+    -pass "file:$KEY_FILE" -in "$archive" -out "$tmp_enc" >/dev/null 2>&1 \
+    || die "encryption failed"
+  install -m 600 -- "$tmp_enc" "$out"
+
+  tmp_mac="$WORK_TMP/out.hmac"
+  compute_mac_to_file "$out" "$tmp_mac"
+  chmod 600 "$tmp_mac"
+  install -m 600 -- "$tmp_mac" "$out.hmac"
+
+  tmp_meta="$WORK_TMP/out.meta"
+  {
+    printf 'format=ocbk1\n'
+    printf 'cipher=%s\n' "$CIPHER"
+    printf 'kdf=pbkdf2\n'
+    printf 'iter=%s\n' "$ITERATIONS"
+    printf 'mac=hmac-sha256\n'
+  } > "$tmp_meta"
+  install -m 600 -- "$tmp_meta" "$out.meta"
+
+  prune_backups
+  if [[ -n "$SYNC_REPO" ]]; then
+    do_sync "$out" "$stamp"
+  fi
+  printf 'backup: created %s\n' "$out"
+  printf 'backup: mac %s\n' "$out.hmac"
+  printf 'backup: meta %s\n' "$out.meta"
+}
+
+do_list() {
+  local -a archives
+  if [[ ! -d "$BACKUP_DIR" ]]; then
+    printf 'opencode-backup: no backups directory (%s)\n' "$BACKUP_DIR" >&2
+    return 0
+  fi
+  shopt -s nullglob
+  archives=("$BACKUP_DIR"/opencode-lab-*.tar.gz.enc)
+  shopt -u nullglob
+  if [[ "${#archives[@]}" -eq 0 ]]; then
+    printf 'opencode-backup: no backups found\n' >&2
+    return 0
+  fi
+  printf '%s\n' "${archives[@]##*/}"
+}
+
+do_verify() {
+  local enc_file iter plain
+  enc_file="$(resolve_archive_file "$1")"
+  ensure_key
+  init_work
+  if [[ ! -f "$enc_file.hmac" ]]; then
+    die "no MAC sidecar found for ${enc_file##*/}; legacy archives cannot be verified"
+  fi
+  [[ -f "$enc_file.meta" ]] || die "no metadata sidecar found for ${enc_file##*/}"
+  iter="$(read_meta_iter "$enc_file.meta")"
+  if ! verify_mac "$enc_file"; then
+    die "MAC verification failed for ${enc_file##*/}"
+  fi
+  plain="$WORK_TMP/plain.tar.gz"
+  decrypt_archive "$enc_file" "$iter" "$plain"
+  tar -tzf "$plain" >/dev/null 2>&1 || die "decrypted archive is not a readable tar.gz"
+  printf 'verify: OK %s\n' "$enc_file"
+}
+
+dir_is_nonempty() {
+  [[ -d "$1" ]] || return 1
+  [[ -n "$(find "$1" -mindepth 1 -print -quit 2>/dev/null)" ]]
+}
+
+do_restore() {
+  local enc_file="$1" force="$2" allow_legacy="$3"
+  local iter plain stage config_src config_dest data_src data_dest
+  enc_file="$(resolve_archive_file "$enc_file")"
+  ensure_key
+  init_work
+
+  plain="$WORK_TMP/plain.tar.gz"
+  if [[ -f "$enc_file.hmac" ]]; then
+    [[ -f "$enc_file.meta" ]] || die "no metadata sidecar found for ${enc_file##*/}"
+    iter="$(read_meta_iter "$enc_file.meta")"
+    if ! verify_mac "$enc_file"; then
+      die "MAC verification failed; refusing to restore ${enc_file##*/}"
+    fi
+    decrypt_archive "$enc_file" "$iter" "$plain"
+  elif [[ "$allow_legacy" -eq 1 ]]; then
+    printf 'opencode-backup: warning: legacy archive without MAC sidecar; integrity cannot be verified\n' >&2
+    decrypt_archive "$enc_file" "$LEGACY_ITERATIONS" "$plain"
+  else
+    die "archive has no MAC sidecar; pass --allow-legacy-archive to restore a legacy archive"
+  fi
+
+  validate_archive_contents "$plain"
+
+  stage="$(mktemp -d "$WORK_TMP/stage.XXXXXX")"
+  tar -xzf "$plain" -C "$stage" --no-same-owner --no-overwrite-dir --no-same-permissions \
+    || die "extraction into staging area failed"
+
+  config_dest="$HOME_DIR/.config/opencode"
+  data_dest="$HOME_DIR/.local/share/opencode"
+  config_src=""
+  data_src=""
+  if [[ -d "$stage/.config/opencode" ]]; then
+    config_src="$stage/.config/opencode"
+  elif [[ -d "$stage/opencode" ]]; then
+    config_src="$stage/opencode"
+  elif [[ -f "$stage/opencode.json" || -f "$stage/AGENTS.md" ]]; then
+    config_src="$stage"
+  else
+    die "unrecognised archive layout (no OpenCode config directory found)"
+  fi
+  if [[ -d "$stage/.local/share/opencode" ]]; then
+    data_src="$stage/.local/share/opencode"
+  elif [[ -d "$stage/share/opencode" ]]; then
+    data_src="$stage/share/opencode"
+  fi
+
+  # Refuse to overwrite a non-empty target before writing anything.
+  if [[ -e "$config_dest" && ! -d "$config_dest" ]]; then
+    die "restore target exists and is not a directory: $config_dest"
+  fi
+  if dir_is_nonempty "$config_dest" && [[ "$force" -ne 1 ]]; then
+    die "restore target is non-empty ($config_dest); pass --force to overwrite"
+  fi
+  if [[ -n "$data_src" ]]; then
+    if [[ -e "$data_dest" && ! -d "$data_dest" ]]; then
+      die "restore target exists and is not a directory: $data_dest"
+    fi
+    if dir_is_nonempty "$data_dest" && [[ "$force" -ne 1 ]]; then
+      die "restore target is non-empty ($data_dest); pass --force to overwrite"
+    fi
+  fi
+
+  mkdir -p -- "$config_dest"
+  cp -a -- "$config_src/." "$config_dest/"
+  printf 'restore: OK %s\n' "$config_dest"
+
+  if [[ -n "$data_src" ]]; then
+    mkdir -p -- "$data_dest"
+    cp -a -- "$data_src/." "$data_dest/"
+    printf 'restore: OK %s\n' "$data_dest"
+  fi
+}
+
+# --- Argument parsing -----------------------------------------------------------
+[[ "${1:-}" != "" ]] || { usage; exit 2; }
+COMMAND="$1"
+shift
+
+case "$COMMAND" in
+  backup)
+    [[ "$#" -eq 0 ]] || { usage; die "backup takes no arguments"; }
+    do_backup
+    ;;
+  list)
+    [[ "$#" -eq 0 ]] || { usage; die "list takes no arguments"; }
+    do_list
+    ;;
+  verify)
+    [[ "$#" -eq 1 ]] || { usage; die "verify requires exactly one archive argument"; }
+    do_verify "$1"
+    ;;
+  restore)
+    ARCHIVE_ARG=""
+    FORCE_FLAG=0
+    LEGACY_FLAG=0
+    for arg in "$@"; do
+      case "$arg" in
+        --force) FORCE_FLAG=1 ;;
+        --allow-legacy-archive) LEGACY_FLAG=1 ;;
+        -h|--help) usage; exit 0 ;;
+        --*) usage; die "unknown restore option: $arg" ;;
+        *)
+          [[ -z "$ARCHIVE_ARG" ]] || { usage; die "restore takes exactly one archive argument"; }
+          ARCHIVE_ARG="$arg"
+          ;;
+      esac
+    done
+    [[ -n "$ARCHIVE_ARG" ]] || { usage; die "restore requires an archive argument"; }
+    do_restore "$ARCHIVE_ARG" "$FORCE_FLAG" "$LEGACY_FLAG"
+    ;;
+  -h|--help)
+    usage
+    exit 0
+    ;;
+  *)
+    usage
+    die "unknown command: $COMMAND"
+    ;;
+esac
