@@ -11,7 +11,7 @@ steps live in `README.md`; this file is the deeper design record.
 Shipped by this repository:
 
 - Sanitized configuration template with 14 core agents, tiered model
-  routing, 3 plugins, and 13 enabled MCP servers.
+  routing, 2 plugins, and 13 enabled MCP servers.
 - Verbatim governance and specialist assets: `config/AGENTS.md`, 16 curated
   agent files under `config/agents`, and 20 skill directories under
   `config/skills`.
@@ -22,10 +22,9 @@ Shipped by this repository:
 Operator-provided on the target host (not installed by this repository):
 
 - A FreeLLMAPI gateway answering at `http://127.0.0.1:3001/v1`.
-- Ollama answering at `http://127.0.0.1:11434/v1` with model
-  `qwen2.5-coder:7b` pulled, for the `build-resolver` agent and session
-  titles. The reference host had no Ollama at all; the lab tolerates that
-  only by those two features failing.
+- Optionally, Ollama at `http://127.0.0.1:11434/v1`: the provider catalog
+  entry is retained as an offline floor, but no shipped agent references
+  it, so the lab runs fully without Ollama (the reference host had none).
 - Secret values (`FREELLMAPI_API_KEY`, `GITHUB_PERSONAL_ACCESS_TOKEN`),
   supplied through the deploy operator's environment.
 - Firewall policy (`ufw`), Caddy basic-auth values, and trust in the Caddy
@@ -186,17 +185,20 @@ the absolute `EnvironmentFile=` above.
 
 ## 5. Routing, agents, and MCP trust
 
-Tiered routing assigns each agent to the cheapest tier that can do its
-job reliably: flash-class models for default/small-model and UI/QA/docs
-work, a code-execution model for build/backend and the curated coding
+Tiered routing assigns each agent to the model that can do its job
+reliably: flash-class models for default/small-model and UI/QA/docs work,
+a code-execution model for build/backend and the curated coding
 specialists, the large local-catalog reasoning model for planning,
-architecture, and security review at low temperature, an operations-class
-model for data/infrastructure/performance, and the local Ollama model for
-deterministic, latency-sensitive build fixing. Temperatures span
+architecture, and security review at low temperature, and the built-in
+`opencode/subq-savant-1.4-free` model for data/operations work, build
+fixing, session titles, and the six curated data/operations specialists
+(no `provider{}` entry is needed for a built-in model). Temperatures span
 0.05-0.3 and mirror that intent (0.05 precision roles, 0.3
 creative/planning roles). The hidden built-in `title` agent uses the
 plural `agents.title` override; `small_model` is unchanged, and the core
-`agent` map stays at 14 entries. Full per-agent tables are in `README.md`.
+`agent` map stays at 14 entries. The Ollama catalog entry is retained as
+an optional offline floor but is unused by shipped agents. Full per-agent
+tables are in `README.md`.
 
 MCP trust properties that shape operations:
 
@@ -213,9 +215,10 @@ MCP trust properties that shape operations:
   path for GitHub is the official `ghcr.io/github/github-mcp-server`.
 - `fetch`/`time` use the Python official packages
   (`mcp-server-fetch`, `mcp-server-time`, both `==2026.12.18`) via `uvx`
-  because the old npm names return 404. `uvx` must be on the service
-  user's `PATH`; bootstrap installs `uv` into the invoking user's
-  `~/.local/bin`, which may not be that user's path.
+  because the old npm names return 404. Bootstrap installs `uv` into the
+  invoking user's `~/.local/bin`; the rendered web unit ships an explicit
+  `Environment=PATH=` line, so `uvx` (and `npx`) resolve for MCP
+  subprocesses without operator edits.
 - All MCP children and agent shells inherit the service environment,
   including both tokens. There is no per-server env filtering in the
   template, which is why the GitHub token should be a separate,
@@ -304,11 +307,13 @@ hardening set that does not break agent workflows:
 
 The backup service and timer are minimal templates: a
 oneshot running `opencode-backup backup` as the service user with
-`BACKUP_DIR` in its environment. Sync-related variables
-(`BACKUP_SYNC_REPO`, `BACKUP_INCLUDE_DATA`,
-`BACKUP_RETENTION_DAYS`, `BACKUP_KEY_FILE`) come from the service
-environment; add them through a systemd drop-in if you enable sync, and
-test a restore before relying on new hardening.
+`BACKUP_DIR`, `BACKUP_KEY_FILE`, and `BACKUP_SYNC_REPO` rendered into its
+environment by deploy (an empty `BACKUP_SYNC_REPO` disables sync).
+`BACKUP_INCLUDE_DATA` and `BACKUP_RETENTION_DAYS` still come from the
+service environment; set them through a systemd drop-in if needed, and
+test a restore before relying on new hardening. On hosts installed before
+this change the same variables may still arrive through a drop-in; the
+rendered unit is now sufficient.
 
 The dominant control remains `SERVICE_USER`. Hardening flags do not
 contain a root-running agent whose config allows arbitrary shell and
@@ -367,9 +372,9 @@ warning in `README.md`.
 | Failure | Effect | Shipped mitigation / operator action |
 |---|---|---|
 | Unit passes `--auto` to `serve` on v2.6.6 | `ERROR Unrecognized flag: --auto in command opencode serve`; crash loop | Capability probe omits the flag unless advertised; autonomy comes from `permission."*": "allow"`; start-limit burst caps loops |
-| Ollama absent (reference-host state) | `build-resolver` fails; title generation fails via `agents.title`; no automatic fallback | Install Ollama and pull `qwen2.5-coder:7b`, or remove/repoint the override in the rendered config |
+| Ollama absent | No shipped agent is affected: the catalog entry is unused. Only a manually repointed `ollama/*` agent would fail | Keep the shipped `opencode/subq-savant-1.4-free` routing, or install Ollama and pull the model |
 | FreeLLMAPI down or not on 3001 | All gateway-tier agents fail | Operator starts the loopback gateway before the service; repo ships no gateway |
-| `uvx` missing or not on service `PATH` | `fetch`/`time` MCPs fail to start | Bootstrap installs `uv` for the invoking user; ensure the service user's `PATH` includes it |
+| `uvx`/`npx` missing or not on service `PATH` | `fetch`/`time` and npx-based MCPs fail to start | The rendered web unit ships an explicit `Environment=PATH=` line; bootstrap installs `uv` for the invoking user. Keep the shipped unit, or add the paths yourself if you run the service another way |
 | Old npm fetch/time configs | npm 404 on connect | Template pins Python official packages via `uvx ...==2026.12.18` |
 | Offline first start | `npx`/`uvx` pins cannot resolve; plugin install warns and continues | Pre-warm caches or deploy with network; check `opencode debug agents` for the plugin-provided `orchestrator` |
 | `default_agent` unresolved | Default sessions have no orchestrator | Re-run deploy plugin installation (`PLUGIN_INSTALL=1`) with network; `orchestrator` is plugin-provided, not in the 14-agent map |

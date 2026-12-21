@@ -115,6 +115,25 @@ check_absent "rendered unit has no inline Environment= KEY/TOKEN/SECRET" \
 check_absent "rendered units have no @PLACEHOLDER@" \
   grep -Eq '@[A-Z_]+@' "$ROOT1/systemd/opencode-web.service" "$ROOT1/systemd/opencode-backup.service" "$ROOT1/systemd/opencode-backup.timer"
 
+# The unit Environment= KEY/TOKEN/SECRET scan above stays scoped to the web unit:
+# the backup unit legitimately carries BACKUP_KEY_FILE (a path, not a secret).
+check "rendered web unit has an absolute Environment=PATH=" \
+  grep -Eq '^Environment=PATH=/.+' "$UNIT1"
+check_absent "rendered web unit has no @SERVICE_PATH@ placeholder" \
+  grep -Fq '@SERVICE_PATH@' "$UNIT1"
+
+UNIT_BACKUP1="$ROOT1/systemd/opencode-backup.service"
+backup_key_value="$(sed -n 's/^Environment=BACKUP_KEY_FILE=//p' "$UNIT_BACKUP1" | head -n1)"
+check "rendered backup unit BACKUP_KEY_FILE is absolute ($backup_key_value)" \
+  test "${backup_key_value:0:1}" = "/"
+
+backup_sync_value="$(sed -n 's/^Environment=BACKUP_SYNC_REPO=//p' "$UNIT_BACKUP1" | head -n1)"
+if [[ "$backup_sync_value" =~ ^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?$ ]]; then
+  printf 'ok - rendered backup unit BACKUP_SYNC_REPO is empty or owner/repo (%s)\n' "${backup_sync_value:-<empty>}"
+else
+  record_fail "rendered backup unit BACKUP_SYNC_REPO is empty or owner/repo (got '$backup_sync_value')"
+fi
+
 if command -v systemd-analyze >/dev/null 2>&1; then
   if systemd-analyze verify "$UNIT1" \
         "$ROOT1/systemd/opencode-backup.service" \

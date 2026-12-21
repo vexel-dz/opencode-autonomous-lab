@@ -9,6 +9,7 @@ Type=simple
 User=@SERVICE_USER@
 WorkingDirectory=@SERVICE_WORKDIR@
 EnvironmentFile=@OPENCODE_HOME@/opencode.env
+Environment=PATH=@SERVICE_PATH@
 ExecStart=@OPENCODE_BIN@ serve --port @PORT@ --hostname @HOSTNAME@@AUTO_FLAG@
 Restart=always
 RestartSec=5

@@ -1,7 +1,7 @@
 ---
 description: Curated performance-engineer specialist imported from Claude Code / Codex ecosystem
 mode: subagent
-model: freellmapi/glm-5.3-flash
+model: opencode/subq-savant-1.4-free
 ---
 
 You are a performance engineer specializing in modern application optimization, observability, and scalable system performance.

@@ -2,9 +2,10 @@
 
 A reproducible, self-hosted autonomous OpenCode lab for a single trusted
 Ubuntu/Debian server: tiered model routing through a loopback FreeLLMAPI
-gateway and a local Ollama floor, 14 core agents plus 16 curated agent
-files, 13 pinned MCP servers, systemd deployment with zero-prompt
-permissions, LAN-only HTTPS access through Caddy, and encrypted daily
+gateway plus the built-in `opencode/subq-savant-1.4-free` model, 14 core
+agents plus 16 curated agent files, 13 pinned MCP servers, systemd
+deployment with zero-prompt permissions, LAN-only HTTPS access through
+Caddy, and encrypted daily
 disaster-recovery backups.
 
 This repository ships templates and scripts only. It contains no secret
@@ -23,8 +24,8 @@ mode-0600 environment file on the target host.
 Prerequisites on the host before step 1: a FreeLLMAPI gateway serving an
 OpenAI-compatible API on `http://127.0.0.1:3001/v1`. This repository does
 not install or configure FreeLLMAPI. Ollama on `http://127.0.0.1:11434/v1`
-is likewise operator-provided; without it, `build-resolver` and session
-title generation fail (see [Troubleshooting](#troubleshooting)).
+is optional: its provider catalog entry is retained as an offline floor,
+but no shipped agent references it.
 
 ```bash
 git clone https://github.com/vexel-dz/opencode-autonomous-lab.git
@@ -79,7 +80,7 @@ OpenCode serve  127.0.0.1:4096  (loopback only, never exposed)
   +--> agents (built-in title, plugin orchestrator,
   |            14 core + 16 curated)
   |      +--> FreeLLMAPI  127.0.0.1:3001/v1   (gateway models)
-  |      +--> Ollama      127.0.0.1:11434/v1  (local tier)
+  |      +--> Ollama      127.0.0.1:11434/v1  (catalog only)
   |
   +--> 13 MCP servers (11 local pinned + 2 remote-untrusted)
 
@@ -93,33 +94,36 @@ Caddy terminates TLS with its local CA, applies basic auth, and proxies to
 
 ## Model routing
 
-Routing is tiered by task shape, not by a single model for everything:
-fast, cheap models handle high-volume and user-facing work; code-execution
-models handle build/backend work; the largest model handles planning and
-security reasoning at low temperature; operations/data work uses a
-mid-tier model; and deterministic local work (build fixing and session
-titles) stays on Ollama. Temperatures in the shipped template span
+Routing is still tiered by task shape, but data/operations work, build
+fixing, session titles, and the six curated data/operations specialists
+now share one built-in model: `opencode/subq-savant-1.4-free`. It is a
+built-in provider model, so no `provider{}` entry is needed for it. The
+other agents keep the FreeLLMAPI tiers: fast, cheap models handle
+high-volume and user-facing work, the code-execution model handles
+build/backend work, and the largest model handles planning and security
+reasoning at low temperature. Temperatures in the shipped template span
 0.05-0.3: 0.05 for precision work (qa, security, build-resolver), 0.1-0.2
 for execution and operations, and 0.3 for planning and writing.
 
-Every model in the shipped FreeLLMAPI catalog (354 models) and the Ollama
-model declares `tool_call: true`, `tools: true`, and
-`capabilities.tools: true`.
+The `provider` block keeps the FreeLLMAPI catalog (354 models) and the
+Ollama catalog as an optional offline floor; no shipped agent references
+the Ollama entry. Every model in those catalogs declares
+`tool_call: true`, `tools: true`, and `capabilities.tools: true`.
 
 | Tier | Model | Used by |
 |---|---|---|
 | Default / small | `freellmapi/qwen3.8-flash-next` | `model`, `small_model`, and the plugin-provided `orchestrator` default agent; core `frontend`, `mobile`, `qa`, `docs`; curated `api-documenter`, `prompt-engineer` |
 | Code execution | `freellmapi/deepseek-v4.1-flash` | core `build`, `backend`; curated `ai-engineer`, `backend-architect`, `debugger`, `frontend-developer`, `test-automator` |
 | Reasoning / security | `freellmapi/llama-3.3-70b-instruct` | core `plan`, `architect`, `security`; curated `code-reviewer`, `penetration-tester`, `security-auditor` |
-| Data / operations | `freellmapi/glm-5.3-flash` | core `data`, `infra`, `perf`, `devops-sre`; curated `cloud-architect`, `database-architect`, `database-optimizer`, `devops-troubleshooter`, `kubernetes-architect`, `performance-engineer` |
-| Local floor | `ollama/qwen2.5-coder:7b` | core `build-resolver` and the hidden built-in `title` agent via the plural `agents.title` override |
+| SubQ (built-in) | `opencode/subq-savant-1.4-free` | core `data`, `infra`, `perf`, `devops-sre`, `build-resolver`; curated `cloud-architect`, `database-architect`, `database-optimizer`, `devops-troubleshooter`, `kubernetes-architect`, `performance-engineer`; hidden built-in `title` agent via the plural `agents.title` override |
+| Data / operations (retired) | `freellmapi/glm-5.3-flash` | none - retained only in the provider catalog |
+| Local floor (retired) | `ollama/qwen2.5-coder:7b` | none - retained only in the provider catalog |
 
 Title routing detail: `small_model` stays
 `freellmapi/qwen3.8-flash-next`, and a separate top-level `agents.title`
 object overrides only the hidden built-in `title` agent to
-`ollama/qwen2.5-coder:7b`. The plural `agents` key keeps the core `agent`
-map at exactly 14 entries. If Ollama is absent, title generation fails;
-there is no automatic fallback (see Troubleshooting).
+`opencode/subq-savant-1.4-free`. The plural `agents` key keeps the core
+`agent` map at exactly 14 entries.
 
 ## Agents
 
@@ -136,14 +140,14 @@ with the model and temperature shown below:
 | `frontend` | subagent | `freellmapi/qwen3.8-flash-next` | 0.15 |
 | `mobile` | subagent | `freellmapi/qwen3.8-flash-next` | 0.2 |
 | `backend` | subagent | `freellmapi/deepseek-v4.1-flash` | 0.1 |
-| `data` | subagent | `freellmapi/glm-5.3-flash` | 0.1 |
-| `infra` | subagent | `freellmapi/glm-5.3-flash` | 0.1 |
+| `data` | subagent | `opencode/subq-savant-1.4-free` | 0.1 |
+| `infra` | subagent | `opencode/subq-savant-1.4-free` | 0.1 |
 | `qa` | subagent | `freellmapi/qwen3.8-flash-next` | 0.05 |
-| `build-resolver` | subagent | `ollama/qwen2.5-coder:7b` | 0.05 |
+| `build-resolver` | subagent | `opencode/subq-savant-1.4-free` | 0.05 |
 | `security` | subagent | `freellmapi/llama-3.3-70b-instruct` | 0.05 |
-| `perf` | subagent | `freellmapi/glm-5.3-flash` | 0.1 |
+| `perf` | subagent | `opencode/subq-savant-1.4-free` | 0.1 |
 | `docs` | subagent | `freellmapi/qwen3.8-flash-next` | 0.3 |
-| `devops-sre` | subagent | `freellmapi/glm-5.3-flash` | 0.2 |
+| `devops-sre` | subagent | `opencode/subq-savant-1.4-free` | 0.2 |
 
 ### 16 curated agents
 
@@ -156,16 +160,16 @@ a temperature, so the model default applies. Names and models:
 | `ai-engineer` | `freellmapi/deepseek-v4.1-flash` |
 | `api-documenter` | `freellmapi/qwen3.8-flash-next` |
 | `backend-architect` | `freellmapi/deepseek-v4.1-flash` |
-| `cloud-architect` | `freellmapi/glm-5.3-flash` |
+| `cloud-architect` | `opencode/subq-savant-1.4-free` |
 | `code-reviewer` | `freellmapi/llama-3.3-70b-instruct` |
-| `database-architect` | `freellmapi/glm-5.3-flash` |
-| `database-optimizer` | `freellmapi/glm-5.3-flash` |
+| `database-architect` | `opencode/subq-savant-1.4-free` |
+| `database-optimizer` | `opencode/subq-savant-1.4-free` |
 | `debugger` | `freellmapi/deepseek-v4.1-flash` |
-| `devops-troubleshooter` | `freellmapi/glm-5.3-flash` |
+| `devops-troubleshooter` | `opencode/subq-savant-1.4-free` |
 | `frontend-developer` | `freellmapi/deepseek-v4.1-flash` |
-| `kubernetes-architect` | `freellmapi/glm-5.3-flash` |
+| `kubernetes-architect` | `opencode/subq-savant-1.4-free` |
 | `penetration-tester` | `freellmapi/llama-3.3-70b-instruct` |
-| `performance-engineer` | `freellmapi/glm-5.3-flash` |
+| `performance-engineer` | `opencode/subq-savant-1.4-free` |
 | `prompt-engineer` | `freellmapi/qwen3.8-flash-next` |
 | `security-auditor` | `freellmapi/llama-3.3-70b-instruct` |
 | `test-automator` | `freellmapi/deepseek-v4.1-flash` |
@@ -287,9 +291,9 @@ hash, never printed). Behavior:
   the invoking user; when it differs, deploy `chown`s `opencode.json` and
   `opencode.env` to that user (mode 600) and makes `OPENCODE_HOME`
   traversable (mode 711).
-- Plugins are installed best-effort (`@dv.nghiem/flowdeck`, `opencode-mem`,
-  `opencode-agent-skills`, via the CLI with an npm fallback); a failure
-  warns and continues, which matters for the plugin-provided `orchestrator`.
+- Plugins are installed best-effort (two plugins: `@dv.nghiem/flowdeck`
+  and `opencode-mem`, via the CLI with an npm fallback); a failure warns
+  and continues, which matters for the plugin-provided `orchestrator`.
 - Auto-approval probe: deploy captures `opencode serve --help` output and
   includes `--auto` in the rendered unit only if the binary advertises it
   on a help line. On the verified v2.6.6 binary it does not, so the unit
@@ -458,9 +462,12 @@ treat such archives accordingly. Local retention defaults to 14 days
 (`BACKUP_RETENTION_DAYS`) and prunes the `.enc`, `.hmac`, and `.meta`
 files together.
 
-Optional private sync: set `BACKUP_SYNC_REPO=owner/repo` in the backup
-service environment (the shipped unit sets only `BACKUP_DIR`). Every run
-first checks via `gh` that the repository is private and aborts otherwise.
+Optional private sync: set `BACKUP_SYNC_REPO=owner/repo` for deploy. The
+backup unit is rendered with `BACKUP_DIR`, `BACKUP_KEY_FILE`, and
+`BACKUP_SYNC_REPO` in its environment (an empty `BACKUP_SYNC_REPO`
+disables sync); on an existing host you can still override them with a
+systemd drop-in. Every run first checks via `gh` that the repository is
+private and aborts otherwise.
 Sync is snapshot-based: each run builds a fresh single-commit repository
 on branch `backup` containing only the newest archive trio and
 force-pushes it, so remote history does not accumulate pruned snapshots.
@@ -573,20 +580,22 @@ before relying on it:
   not answer. This repo does not start the gateway; bring your FreeLLMAPI
   Docker service up on loopback port 3001 first, then restart
   `opencode-web.service`.
-- Ollama absent: `build-resolver` fails and title generation fails because
-  `agents.title` (and `small_model` fallback for other small tasks) points
-  at Ollama. Install Ollama, pull `qwen2.5-coder:7b`, and confirm
-  `http://127.0.0.1:11434/v1` answers - or remove/repoint the title
-  override and the `build-resolver` model in your rendered config. Title
-  generation fails if Ollama is absent; there is no automatic fallback.
+- Ollama absent: no shipped agent references the retained Ollama catalog,
+  so `build-resolver` and title generation no longer depend on it. If you
+  repoint an agent at an `ollama/*` model yourself, that agent fails while
+  Ollama is absent; install Ollama and pull the model, or keep the shipped
+  `opencode/subq-savant-1.4-free` routing.
 - Old npm `fetch`/`time` 404s: the historical npm packages
   `@modelcontextprotocol/server-fetch` and `@modelcontextprotocol/server-time`
   return 404, so any config still using them fails to connect. The
   template uses `uvx` with the Python official packages
   `mcp-server-fetch==2026.12.18` and `mcp-server-time==2026.12.18`. If
   `uvx` is missing, run `bootstrap-server.sh`; it installs `uv` into the
-  invoking user's `~/.local/bin`, so ensure `uvx` is on the service user's
-  `PATH` as well.
+  invoking user's `~/.local/bin`. The rendered web unit ships an explicit
+  `Environment=PATH=` line (system directories, `/snap/bin`, and
+  `~/.local/bin`), so MCP subprocesses resolve both `npx` and `uvx` without
+  operator edits. If you run the service outside the shipped unit, keep
+  both on the service user's `PATH` yourself.
 - `default_agent` `orchestrator` unresolved: `orchestrator` is
   plugin-provided (FlowDeck), not one of the 14 core agents and not a
   curated file. If the plugin install failed (for example offline), the

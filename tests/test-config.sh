@@ -85,11 +85,11 @@ EXPECTED_AGENTS = {
     "plan": ("freellmapi/llama-3.3-70b-instruct", 0.3),
     "architect": ("freellmapi/llama-3.3-70b-instruct", 0.1),
     "security": ("freellmapi/llama-3.3-70b-instruct", 0.05),
-    "data": ("freellmapi/glm-5.3-flash", 0.1),
-    "infra": ("freellmapi/glm-5.3-flash", 0.1),
-    "perf": ("freellmapi/glm-5.3-flash", 0.1),
-    "devops-sre": ("freellmapi/glm-5.3-flash", 0.2),
-    "build-resolver": ("ollama/qwen2.5-coder:7b", 0.05),
+    "data": ("opencode/subq-savant-1.4-free", 0.1),
+    "infra": ("opencode/subq-savant-1.4-free", 0.1),
+    "perf": ("opencode/subq-savant-1.4-free", 0.1),
+    "devops-sre": ("opencode/subq-savant-1.4-free", 0.2),
+    "build-resolver": ("opencode/subq-savant-1.4-free", 0.05),
 }
 agents = cfg.get("agent") or {}
 check(len(agents) == 14, "agent{} has exactly 14 entries")
@@ -101,12 +101,22 @@ for name, (model, temp) in sorted(EXPECTED_AGENTS.items()):
 
 # Title routing lives in the plural V2 map; built-in must not enter agent{}.
 title_entry = (cfg.get("agents") or {}).get("title") or {}
-check(title_entry.get("model") == "ollama/qwen2.5-coder:7b", "agents.title.model == ollama/qwen2.5-coder:7b")
+check(title_entry.get("model") == "opencode/subq-savant-1.4-free", "agents.title.model == opencode/subq-savant-1.4-free")
 check("title" not in agents, "title is not in agent{} (plural agents.title only)")
 
+# Routing-scoped negative (never a whole-template grep): the provider catalog
+# legitimately keeps glm/ollama model IDs, but agent routing must not use them.
+routing_models = {name: (entry or {}).get("model") or "" for name, entry in agents.items()}
+routing_models["agents.title"] = title_entry.get("model") or ""
+for route_name, route_model in sorted(routing_models.items()):
+    check(
+        not route_model.startswith("ollama/") and "glm" not in route_model,
+        f"routing {route_name} model is not ollama/ and contains no glm (got {route_model})",
+    )
+
 check(
-    cfg.get("plugin") == ["@dv.nghiem/flowdeck", "opencode-mem", "opencode-agent-skills"],
-    "plugin list is exactly the 3 expected plugins",
+    cfg.get("plugin") == ["@dv.nghiem/flowdeck", "opencode-mem"],
+    "plugin list is exactly the 2 expected plugins",
 )
 
 EXPECTED_MCP = {
@@ -371,6 +381,15 @@ check(
     any(line.startswith("EnvironmentFile=@OPENCODE_HOME@/opencode.env") for line in unit_lines),
     "unit template has absolute-placeholder EnvironmentFile=@OPENCODE_HOME@/opencode.env",
 )
+check(
+    any(line.startswith("Environment=PATH=@SERVICE_PATH@") for line in unit_lines),
+    "unit template has Environment=PATH=@SERVICE_PATH@ (rendered by deploy)",
+)
+backup_unit_path = REPO / "systemd" / "opencode-backup.service"
+check(backup_unit_path.is_file(), "systemd/opencode-backup.service exists")
+backup_unit = read_text(backup_unit_path) if backup_unit_path.is_file() else ""
+check("@BACKUP_KEY_FILE@" in backup_unit, "backup unit template has @BACKUP_KEY_FILE@ placeholder")
+check("@BACKUP_SYNC_REPO@" in backup_unit, "backup unit template has @BACKUP_SYNC_REPO@ placeholder")
 inline_secret_lines = [
     line for line in unit_lines
     if line.startswith("Environment=")

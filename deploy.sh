@@ -20,6 +20,12 @@
 #   SERVICE_HOSTNAME                  (default: 127.0.0.1)
 #   OPENCODE_BIN                      (default: opencode from PATH)
 #   BACKUP_DIR                        (default: $HOME/.local/share/opencode-backups)
+#   BACKUP_KEY_FILE                   (default: $HOME/.config/opencode-backup/backup.key)
+#   BACKUP_SYNC_REPO                  (default: empty = no sync; owner/repo of a
+#                                      private repo to snapshot-sync backups to)
+#   SERVICE_PATH                      PATH for the web unit (default: standard
+#                                      sbin/bin dirs, the service user's
+#                                      ~/.local/bin and /snap/bin)
 #   SKIP_SYSTEMD=1    install units but do not daemon-reload/enable
 #   DRY_RUN=1         render to a temp dir and print the plan; writes nothing
 #   TEST_ROOT=<dir>   redirect every output root under <dir> and imply
@@ -30,6 +36,12 @@
 #
 # Secret values are never printed. Do not enable shell tracing for this
 # script: traced expansions would leak secret variables to stderr.
+#
+# Migrating an existing install: if the installed opencode-backup.service or
+# one of its drop-ins already sets a different BACKUP_KEY_FILE, this script
+# warns instead of failing. Old archives can only be restored with the key
+# they were written with, so export it before switching, e.g.:
+#   BACKUP_KEY_FILE=/root/.opencode-backup.key ./deploy.sh
 set -euo pipefail
 set +x
 umask 077
@@ -79,6 +91,22 @@ validate_abs_path() {
   if [[ "$val" =~ [[:cntrl:]] ]]; then
     die "$name contains control characters"
   fi
+}
+
+validate_path_list() {
+  local name="$1" val="$2" element
+  local -a elements
+  [[ -n "$val" ]] || die "$name must not be empty"
+  [[ "$val" != :* && "$val" != *: ]] || die "$name must not start or end with :"
+  IFS=':' read -r -a elements <<<"$val"
+  for element in "${elements[@]}"; do
+    [[ -n "$element" ]] || die "$name contains an empty element"
+    [[ "$element" == /* ]] || die "$name element must be an absolute path: $element"
+    [[ "$element" != *' '* ]] || die "$name element must not contain spaces: $element"
+    if [[ "$element" =~ [[:cntrl:]] ]]; then
+      die "$name contains control characters"
+    fi
+  done
 }
 
 validate_secret() {
@@ -203,7 +231,7 @@ copy_config_assets() {
 
 install_plugins() {
   local pkg
-  for pkg in "@dv.nghiem/flowdeck" "opencode-mem" "opencode-agent-skills"; do
+  for pkg in "@dv.nghiem/flowdeck" "opencode-mem"; do
     if [[ -x "$OPENCODE_BIN" ]] && "$OPENCODE_BIN" plugin install "$pkg" >/dev/null 2>&1; then
       printf 'deploy: plugin installed: %s\n' "$pkg"
       continue
@@ -215,6 +243,36 @@ install_plugins() {
     fi
     printf 'deploy: warning: plugin %s could not be installed (offline?); continuing\n' "$pkg" >&2
   done
+}
+
+# Warn (never fail) when an already-installed unit or drop-in points the backup
+# at a different key file: archives written with the old key need it to restore.
+warn_if_backup_key_changes() {
+  local existing="" line file
+  if [[ -f "$SYSTEMD_DIR/opencode-backup.service" ]]; then
+    line="$(grep -E '^Environment=BACKUP_KEY_FILE=' "$SYSTEMD_DIR/opencode-backup.service" | tail -n 1 || true)"
+    if [[ -n "$line" ]]; then
+      existing="${line#Environment=BACKUP_KEY_FILE=}"
+    fi
+  fi
+  if [[ -d "$SYSTEMD_DIR/opencode-backup.service.d" ]]; then
+    for file in "$SYSTEMD_DIR"/opencode-backup.service.d/*.conf; do
+      [[ -f "$file" ]] || continue
+      line="$(grep -E '^Environment=BACKUP_KEY_FILE=' "$file" | tail -n 1 || true)"
+      if [[ -n "$line" ]]; then
+        existing="${line#Environment=BACKUP_KEY_FILE=}"
+      fi
+    done
+  fi
+  case "$existing" in
+    \"*\"|\'*\') existing="${existing:1:${#existing}-2}" ;;
+  esac
+  if [[ -n "$existing" && "$existing" != "$BACKUP_KEY_FILE" ]]; then
+    printf 'deploy: warning: installed systemd config uses BACKUP_KEY_FILE=%s, now rendering %s\n' \
+      "$existing" "$BACKUP_KEY_FILE" >&2
+    printf 'deploy: warning: archives written with the old key can only be restored with it\n' >&2
+    printf 'deploy: warning: to keep them restorable, re-run with BACKUP_KEY_FILE=%s\n' "$existing" >&2
+  fi
 }
 
 maybe_chown_secret_files() {
@@ -307,9 +365,15 @@ WORKSPACE_ROOT="${WORKSPACE_ROOT:-$HOME_DIR/projects}"
 PREFIX="${PREFIX:-/usr/local}"
 SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
 SERVICE_USER="${SERVICE_USER:-$CURRENT_USER}"
+# Home directory of the user the units run as (falls back to the caller's).
+USER_HOME="$(getent passwd "$SERVICE_USER" 2>/dev/null | cut -d: -f6 || true)"
+[[ -n "$USER_HOME" ]] || USER_HOME="$HOME_DIR"
+SERVICE_PATH="${SERVICE_PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${USER_HOME}/.local/bin:/snap/bin}"
 SERVICE_PORT="${SERVICE_PORT:-4096}"
 SERVICE_HOSTNAME="${SERVICE_HOSTNAME:-127.0.0.1}"
 BACKUP_DIR="${BACKUP_DIR:-}"
+BACKUP_KEY_FILE="${BACKUP_KEY_FILE:-$HOME_DIR/.config/opencode-backup/backup.key}"
+BACKUP_SYNC_REPO="${BACKUP_SYNC_REPO:-}"
 TEST_ROOT="${TEST_ROOT:-}"
 SKIP_SYSTEMD="${SKIP_SYSTEMD:-0}"
 PLUGIN_INSTALL="${PLUGIN_INSTALL:-0}"
@@ -361,6 +425,10 @@ validate_abs_path "SYSTEMD_DIR" "$SYSTEMD_DIR"
 validate_abs_path "SERVICE_WORKDIR" "$SERVICE_WORKDIR"
 validate_abs_path "BACKUP_DIR" "$BACKUP_DIR"
 validate_abs_path "OPENCODE_BIN" "$OPENCODE_BIN"
+validate_abs_path "BACKUP_KEY_FILE" "$BACKUP_KEY_FILE"
+validate_path_list "SERVICE_PATH" "$SERVICE_PATH"
+[[ "$BACKUP_SYNC_REPO" =~ ^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?$ ]] \
+  || die "BACKUP_SYNC_REPO must be empty or of the form owner/repo"
 
 [[ "$SERVICE_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] \
   || die "SERVICE_USER contains forbidden characters"
@@ -403,6 +471,9 @@ fi
 validate_secret "GITHUB_PERSONAL_ACCESS_TOKEN" "$GITHUB_PERSONAL_ACCESS_TOKEN"
 
 # --- --auto capability probe (capture first, anchored; review B-07) ----------
+# The current opencode binary does not advertise a global --auto flag, so the
+# rendered unit normally omits it; probing keeps both branches correct if a
+# future binary adds it.
 AUTO_FLAG=""
 if [[ -x "$OPENCODE_BIN" ]]; then
   # Probe with an isolated HOME so the binary's own logging/state cannot
@@ -450,7 +521,10 @@ render_unit "$SCRIPT_DIR/systemd/opencode-web.service" "$TEMP_UNITDIR/opencode-w
   "@AUTO_FLAG@=$AUTO_FLAG" \
   "@PREFIX@=$PREFIX" \
   "@BACKUP_BIN@=$BACKUP_BIN" \
-  "@BACKUP_DIR@=$BACKUP_DIR"
+  "@BACKUP_DIR@=$BACKUP_DIR" \
+  "@SERVICE_PATH@=$SERVICE_PATH" \
+  "@BACKUP_KEY_FILE@=$BACKUP_KEY_FILE" \
+  "@BACKUP_SYNC_REPO@=$BACKUP_SYNC_REPO"
 render_unit "$SCRIPT_DIR/systemd/opencode-backup.service" "$TEMP_UNITDIR/opencode-backup.service" \
   "@SERVICE_USER@=$SERVICE_USER" \
   "@OPENCODE_HOME@=$OPENCODE_HOME" \
@@ -461,7 +535,10 @@ render_unit "$SCRIPT_DIR/systemd/opencode-backup.service" "$TEMP_UNITDIR/opencod
   "@AUTO_FLAG@=$AUTO_FLAG" \
   "@PREFIX@=$PREFIX" \
   "@BACKUP_BIN@=$BACKUP_BIN" \
-  "@BACKUP_DIR@=$BACKUP_DIR"
+  "@BACKUP_DIR@=$BACKUP_DIR" \
+  "@SERVICE_PATH@=$SERVICE_PATH" \
+  "@BACKUP_KEY_FILE@=$BACKUP_KEY_FILE" \
+  "@BACKUP_SYNC_REPO@=$BACKUP_SYNC_REPO"
 render_unit "$SCRIPT_DIR/systemd/opencode-backup.timer" "$TEMP_UNITDIR/opencode-backup.timer" \
   "@SERVICE_USER@=$SERVICE_USER" \
   "@OPENCODE_HOME@=$OPENCODE_HOME" \
@@ -472,7 +549,12 @@ render_unit "$SCRIPT_DIR/systemd/opencode-backup.timer" "$TEMP_UNITDIR/opencode-
   "@AUTO_FLAG@=$AUTO_FLAG" \
   "@PREFIX@=$PREFIX" \
   "@BACKUP_BIN@=$BACKUP_BIN" \
-  "@BACKUP_DIR@=$BACKUP_DIR"
+  "@BACKUP_DIR@=$BACKUP_DIR" \
+  "@SERVICE_PATH@=$SERVICE_PATH" \
+  "@BACKUP_KEY_FILE@=$BACKUP_KEY_FILE" \
+  "@BACKUP_SYNC_REPO@=$BACKUP_SYNC_REPO"
+
+warn_if_backup_key_changes
 
 # --- Dry run: plan only, nothing written to any target -------------------------
 if [[ "$DRY_RUN" -eq 1 ]]; then

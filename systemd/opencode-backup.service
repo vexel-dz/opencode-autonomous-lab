@@ -7,6 +7,8 @@ Type=oneshot
 User=@SERVICE_USER@
 WorkingDirectory=@SERVICE_WORKDIR@
 Environment=BACKUP_DIR=@BACKUP_DIR@
+Environment=BACKUP_KEY_FILE=@BACKUP_KEY_FILE@
+Environment=BACKUP_SYNC_REPO=@BACKUP_SYNC_REPO@
 ExecStart=@BACKUP_BIN@ backup
 
 [Install]

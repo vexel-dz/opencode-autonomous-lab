@@ -3032,13 +3032,13 @@
     "data": {
       "description": "Layer 4 & 5: PostgreSQL, SQLite, Redis, MinIO, pgvector & RAG",
       "mode": "subagent",
-      "model": "freellmapi/glm-5.3-flash",
+      "model": "opencode/subq-savant-1.4-free",
       "temperature": 0.1
     },
     "infra": {
       "description": "Layer 6 & 7: Linux, systemd, Docker, Caddy/Nginx, WireGuard & VoIP",
       "mode": "subagent",
-      "model": "freellmapi/glm-5.3-flash",
+      "model": "opencode/subq-savant-1.4-free",
       "temperature": 0.1
     },
     "qa": {
@@ -3050,7 +3050,7 @@
     "build-resolver": {
       "description": "Fast Local Lint, Typecheck & Compiler Fixer",
       "mode": "subagent",
-      "model": "ollama/qwen2.5-coder:7b",
+      "model": "opencode/subq-savant-1.4-free",
       "temperature": 0.05
     },
     "security": {
@@ -3060,7 +3060,7 @@
       "mode": "subagent"
     },
     "perf": {
-      "model": "freellmapi/glm-5.3-flash",
+      "model": "opencode/subq-savant-1.4-free",
       "temperature": 0.1,
       "description": "Performance & Optimization: SQL query plans, N+1 fixes, caching, bundle size & load profiling",
       "mode": "subagent"
@@ -3072,7 +3072,7 @@
       "mode": "subagent"
     },
     "devops-sre": {
-      "model": "freellmapi/glm-5.3-flash",
+      "model": "opencode/subq-savant-1.4-free",
       "temperature": 0.2,
       "description": "SRE & Operations: Caddy HTTPS reverse proxy, systemd units, healthchecks, backups & logs",
       "mode": "subagent"
@@ -3080,13 +3080,12 @@
   },
   "agents": {
     "title": {
-      "model": "ollama/qwen2.5-coder:7b"
+      "model": "opencode/subq-savant-1.4-free"
     }
   },
   "plugin": [
     "@dv.nghiem/flowdeck",
-    "opencode-mem",
-    "opencode-agent-skills"
+    "opencode-mem"
   ],
   "default_agent": "orchestrator"
 }

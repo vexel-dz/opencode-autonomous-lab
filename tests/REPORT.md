@@ -1,9 +1,9 @@
 # tests/REPORT.md — QA verification report
 
-- **Date:** 2026-12-21
+- **Date:** 2026-12-21 (final re-run after the README.md / ARCHITECTURE.md updates)
 - **Repo:** `opencode-autonomous-lab`
 - **Harness:** `tests/run-tests.sh`
-- **Aggregate result:** **PASS** — exit code 0 (4/4 suites, `bash -n` clean)
+- **Aggregate result:** **PASS** — exit code 0 (4/4 suites: `test-config`, `test-deploy`, `test-new-lab-project`, `test-backup`; `bash -n` clean)
 
 ## Environment / tool versions
 
@@ -22,8 +22,8 @@
 | Check group | Result | Notes |
 |---|---|---|
 | `bash -n` (every repo shell script) | **PASS** | 9 scripts: `tests/*.sh` (5), `bootstrap-server.sh`, `deploy.sh`, `scripts/new-lab-project`, `scripts/opencode-backup` |
-| `test-config` | **PASS** | JSON validity; 14 `agent{}` models/temps; `agents.title.model` (and not in `agent{}`); `small_model`; 13 MCP ids with pinned local commands; 3 plugins; provider keys/URLs; no `betelgeuse`; `tool_call:true`; `$schema`/`autoupdate`; no live workspace path; parity vs live config; extended secret scan; docs; unit template |
-| `test-deploy` | **PASS** | First run exposed a product bug: `DRY_RUN=1` was ignored because `deploy.sh` assigned `DRY_RUN=0` before reading it, so a fresh `TEST_ROOT` received a full install (187 files) while `--dry-run` correctly wrote zero. Fixed minimally as `DRY_RUN="${DRY_RUN:-0}"` (argument `--dry-run` still forces 1); re-verified: `DRY_RUN=1` now writes zero files. Full assertions pass: rendered JSON (600, no sentinel), `{env:...}` present and dummy values absent from files and combined output (incl. 12-char prefixes), `opencode.env` 600, idempotent rerun (byte-identical JSON, identical env hash), `.bak.*.secret` 600, `--auto` probe both branches, secret rejections (newline, `$`, placeholder, `WORKSPACE_ROOT` `&`/`%`/`|`), `SERVICE_USER=nobody` ownership, rendered-unit verify |
+| `test-config` | **PASS** | JSON validity; 14 `agent{}` models/temps; `agents.title.model` (and not in `agent{}`); routing-scoped negative (no `agent{}`/`agents.title` model on `ollama/` or `glm`; provider catalog entries allowed); `small_model`; 13 MCP ids with pinned local commands; 2 plugins; provider keys/URLs; no `betelgeuse`; `tool_call:true`; `$schema`/`autoupdate`; no live workspace path; parity vs live config; extended secret scan; docs; unit template (`Environment=PATH=@SERVICE_PATH@`, no `--auto`, backup `@BACKUP_KEY_FILE@`/`@BACKUP_SYNC_REPO@`) |
+| `test-deploy` | **PASS** | First run exposed a product bug: `DRY_RUN=1` was ignored because `deploy.sh` assigned `DRY_RUN=0` before reading it, so a fresh `TEST_ROOT` received a full install (187 files) while `--dry-run` correctly wrote zero. Fixed minimally as `DRY_RUN="${DRY_RUN:-0}"` (argument `--dry-run` still forces 1); re-verified: `DRY_RUN=1` now writes zero files. Full assertions pass: rendered JSON (600, no sentinel), `{env:...}` present and dummy values absent from files and combined output (incl. 12-char prefixes), `opencode.env` 600, idempotent rerun (byte-identical JSON, identical env hash), `.bak.*.secret` 600, `--auto` probe both branches, secret rejections (newline, `$`, placeholder, `WORKSPACE_ROOT` `&`/`%`/`|`), `SERVICE_USER=nobody` ownership, rendered-unit verify; rendered web unit has an absolute `Environment=PATH=` with no `@SERVICE_PATH@`; rendered backup unit `BACKUP_KEY_FILE` is absolute and `BACKUP_SYNC_REPO` is empty or `owner/repo` (web-only `Environment=` KEY/TOKEN/SECRET scan kept scoped) |
 | `test-new-lab-project` | **PASS** | Rejects `Demo`, `../x`, empty, 41 chars, duplicate, `PROJECTS_ROOT=/` (creates nothing); `--no-launch` creates git work tree on `main` + `.opencode/`; stub-opencode launch exits 0 |
 | `test-backup` | **PASS** | `.enc` 600 + `.hmac` + `.meta` (iter 600000); verify; list; restore round-trip (tree + binary); 1-byte tamper fails verify and restore leaves the target untouched; traversal member rejected without writing; legacy iter-10000 archive refused without `--allow-legacy-archive`, restores with flag + warning; retention prunes archive + sidecars; group-readable key refused |
 
