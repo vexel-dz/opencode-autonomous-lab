@@ -294,6 +294,27 @@ for path in iter_text_files():
 note(f"allowlisted pattern-definition hits (expected false positives): {allowlist_hits}")
 check(DEVLAB_NEEDLE not in read_text(template_path), "template has no live workspace path")
 
+# Operator-host path literals must never be committed. The two documented
+# placeholders stand in for them: @WORKSPACE_ROOT@ (the reference home) and
+# <KEYGEN_HOME> (the keygen install dir). Prose such as "required/optional"
+# or "references/optimization_guide.md" is not a path: a hit only counts when
+# "/root" or "/opt" is followed by a path boundary (end, "/" or punctuation).
+HOST_PATH_RE = re.compile(r"(?<![\w.-])/(?:root|opt)(?![\w.-])")
+denylist_targets = sorted((REPO / "config").rglob("*"))
+denylist_targets += [REPO / "README.md", REPO / "ARCHITECTURE.md"]
+host_path_hits = []
+for path in denylist_targets:
+    if not path.is_file() or ".git" in path.parts:
+        continue
+    rel = path.relative_to(REPO).as_posix()
+    for lineno, line in enumerate(read_text(path).splitlines(), 1):
+        if HOST_PATH_RE.search(line):
+            host_path_hits.append(f"{rel}:{lineno}: {line.strip()[:100]}")
+check(
+    host_path_hits == [],
+    f"config/** and README/ARCHITECTURE contain no /root or /opt path literals (only @WORKSPACE_ROOT@ and <KEYGEN_HOME>); hits={host_path_hits[:5]}",
+)
+
 # --- 6. Repo counts ------------------------------------------------------------------
 agents_dir = REPO / "config" / "agents"
 skills_dir = REPO / "config" / "skills"
@@ -445,13 +466,44 @@ def tree_map(root):
 # --- 9. Parity vs live OpenCode home ------------------------------------------------
 LIVE = Path("/root/.config/opencode")
 if LIVE.is_dir():
+    # config/AGENTS.md is the sanitized copy: it keeps @WORKSPACE_ROOT@ and
+    # <KEYGEN_HOME> placeholders instead of the operator host's paths. Parity
+    # therefore compares the file with those placeholders expanded back to the
+    # live values (never the other way around: the live file is not edited).
     repo_constitution = REPO / "config" / "AGENTS.md"
     live_constitution = LIVE / "AGENTS.md"
     check(
-        repo_constitution.is_file()
-        and live_constitution.is_file()
-        and repo_constitution.read_bytes() == live_constitution.read_bytes(),
-        "parity: config/AGENTS.md is byte-identical to live AGENTS.md (cmp)",
+        repo_constitution.is_file() and live_constitution.is_file(),
+        "parity: config/AGENTS.md and live AGENTS.md both exist",
+    )
+    repo_constitution_text = read_text(repo_constitution) if repo_constitution.is_file() else ""
+    live_constitution_text = read_text(live_constitution) if live_constitution.is_file() else ""
+    workspace_root = os.environ.get("HOME", "/root")
+    keygen_home = os.environ.get("KEYGEN_HOME", "/opt/vexel-keygen")
+    normalized_constitution = (
+        repo_constitution_text
+        .replace("@WORKSPACE_ROOT@", workspace_root)
+        .replace("<KEYGEN_HOME>", keygen_home)
+    )
+    check(
+        normalized_constitution == live_constitution_text,
+        "parity: config/AGENTS.md with placeholders normalized equals live AGENTS.md",
+    )
+    check(
+        repo_constitution_text.count("@WORKSPACE_ROOT@") == 4,
+        f"config/AGENTS.md has exactly 4 @WORKSPACE_ROOT@ placeholders (got {repo_constitution_text.count('@WORKSPACE_ROOT@')})",
+    )
+    check(
+        repo_constitution_text.count("<KEYGEN_HOME>") == 2,
+        f"config/AGENTS.md has exactly 2 <KEYGEN_HOME> placeholders (got {repo_constitution_text.count('<KEYGEN_HOME>')})",
+    )
+    check(
+        repo_constitution_text.endswith("\n"),
+        "config/AGENTS.md preserves the trailing newline",
+    )
+    check(
+        len(repo_constitution_text.splitlines()) == len(live_constitution_text.splitlines()),
+        f"config/AGENTS.md line count equals live AGENTS.md (got {len(repo_constitution_text.splitlines())} vs {len(live_constitution_text.splitlines())})",
     )
     live_agents_dir = LIVE / "agents"
     if live_agents_dir.is_dir():
@@ -515,6 +567,56 @@ check(GATES_RE.search(arch) is not None, "ARCHITECTURE.md describes the four man
 for doc_name, doc_text in (("README.md", readme), ("ARCHITECTURE.md", arch)):
     check("$0" in doc_text, f"{doc_name} states the $0 token/build discipline")
     check("127.0.0.1" in doc_text, f"{doc_name} binds the control plane to 127.0.0.1")
+
+# Project setup wizard: exactly seven numbered dimensions plus Phase 2.
+WIZARD_DIMENSIONS = [
+    "Target Platforms",
+    "Backend Language & DB",
+    "Frontend Language & UI",
+    "Dynamic Multi-Device UI & Custom Branding",
+    "Deployment & Hosting Mode",
+    "Licensing Model",
+    "Build & Export Targets",
+]
+
+
+def markdown_section(text, heading):
+    start = text.find(heading)
+    if start < 0:
+        return ""
+    rest = text[start + len(heading):]
+    match = re.search(r"^#{2,3} ", rest, re.MULTILINE)
+    return rest[: match.start()] if match else rest
+
+
+for doc_name, doc_text in (("README.md", readme), ("ARCHITECTURE.md", arch)):
+    wizard = markdown_section(doc_text, "Project setup wizard")
+    check(wizard != "", f"{doc_name} has a project setup wizard section")
+    numbered = re.findall(r"^(\d+)\. \*\*", wizard, re.MULTILINE)
+    check(
+        numbered == [str(i) for i in range(1, 8)],
+        f"{doc_name} wizard lists exactly 7 numbered dimensions (got {numbered})",
+    )
+    for index, dimension in enumerate(WIZARD_DIMENSIONS, 1):
+        check(
+            re.search(rf"^{index}\. \*\*{re.escape(dimension)}\*\*", wizard, re.MULTILINE) is not None,
+            f"{doc_name} wizard dimension {index} is {dimension}",
+        )
+    check("Phase 2" in wizard, f"{doc_name} wizard documents Phase 2")
+
+# License keygen + Ed25519 offline gate, on the loopback boundary.
+for doc_name, doc_text in (("README.md", readme), ("ARCHITECTURE.md", arch)):
+    check("vexel-keygen" in doc_text, f"{doc_name} documents the vexel-keygen CLI")
+    check("Ed25519" in doc_text, f"{doc_name} documents Ed25519 offline verification")
+    check("127.0.0.1:8095" in doc_text, f"{doc_name} binds the keygen to loopback 127.0.0.1:8095")
+    check(
+        "@WORKSPACE_ROOT@/.vexel-secrets/vexel-public.pem" in doc_text,
+        f"{doc_name} references the public pem via the @WORKSPACE_ROOT@ placeholder",
+    )
+    check(
+        re.search(r"(?:Human )?Gate #?2\b", doc_text) is not None,
+        f"{doc_name} names license key issuance as human gate 2",
+    )
 
 # Retired 6-department company model: docs must not mention it again.
 RETIRED_COMPANY_TERMS = [

@@ -60,14 +60,20 @@ GH_DUMMY='dummy-gh-token-0002'
 
 HOME_T="$TMP/home"
 mkdir -p -- "$HOME_T"
+# Distinct from the TEST_ROOT-forced WORKSPACE_ROOT ($ROOT1/projects): the
+# constitution's @WORKSPACE_ROOT@ denotes the operator home, not the MCP root.
+OP_HOME_T="$TMP/op-home"
+KEYGEN_T="$TMP/keygen-home"
 ROOT1="$TMP/root1"
 OC1="$ROOT1/.config/opencode"
 JSON1="$OC1/opencode.json"
 ENV1="$OC1/opencode.env"
+AGENTS1="$OC1/AGENTS.md"
 UNIT1="$ROOT1/systemd/opencode-web.service"
 
 # --- Success run into TEST_ROOT ---------------------------------------------------
 if ! env HOME="$HOME_T" TEST_ROOT="$ROOT1" \
+      OPERATOR_HOME="$OP_HOME_T" KEYGEN_HOME="$KEYGEN_T" \
       FREELLMAPI_API_KEY="$FREE_DUMMY" GITHUB_PERSONAL_ACCESS_TOKEN="$GH_DUMMY" \
       bash "$DEPLOY" >"$TMP/deploy1.out" 2>"$TMP/deploy1.err"; then
   cat "$TMP/deploy1.out" "$TMP/deploy1.err" >&2
@@ -92,6 +98,19 @@ for retired_agent in ceo-autopilot ceo-board cto-advisor venture-strategist \
 done
 check_absent "deployed agents exclude COMPANY_PULSE.template.md" test -e "$OC1/agents/COMPANY_PULSE.template.md"
 check_absent "fresh root has no COMPANY_PULSE.md" test -e "$OC1/agents/COMPANY_PULSE.md"
+
+check "deployed AGENTS.md exists" test -f "$AGENTS1"
+check "deployed AGENTS.md mode 644" test "$(mode_of "$AGENTS1")" = 644
+check "deployed AGENTS.md preserves the trailing newline" \
+  test "$(tail -c 1 -- "$AGENTS1" | od -An -t u1 | tr -d ' \n')" = 10
+check "deployed AGENTS.md contains \$OPERATOR_HOME/projects" \
+  grep -Fq -- "$OP_HOME_T/projects" "$AGENTS1"
+check "deployed AGENTS.md contains \$KEYGEN_HOME" \
+  grep -Fq -- "$KEYGEN_T" "$AGENTS1"
+check_absent "deployed AGENTS.md contains no @WORKSPACE_ROOT@" \
+  grep -Fq '@WORKSPACE_ROOT@' "$AGENTS1"
+check_absent "deployed AGENTS.md contains no <KEYGEN_HOME>" \
+  grep -Fq '<KEYGEN_HOME>' "$AGENTS1"
 
 check "rendered opencode.json parses as JSON" \
   python3 -m json.tool "$JSON1"
@@ -164,8 +183,10 @@ fi
 
 # --- Idempotency: second run byte-identical ---------------------------------------
 cp -- "$JSON1" "$TMP/first.json"
+cp -- "$AGENTS1" "$TMP/first-AGENTS.md"
 ENV_HASH1="$(sha256sum -- "$ENV1" | awk '{print $1}')"
 if ! env HOME="$HOME_T" TEST_ROOT="$ROOT1" \
+      OPERATOR_HOME="$OP_HOME_T" KEYGEN_HOME="$KEYGEN_T" \
       FREELLMAPI_API_KEY="$FREE_DUMMY" GITHUB_PERSONAL_ACCESS_TOKEN="$GH_DUMMY" \
       bash "$DEPLOY" >"$TMP/deploy2.out" 2>"$TMP/deploy2.err"; then
   cat "$TMP/deploy2.out" "$TMP/deploy2.err" >&2
@@ -173,6 +194,7 @@ if ! env HOME="$HOME_T" TEST_ROOT="$ROOT1" \
 else
   printf 'ok - second TEST_ROOT deploy exits 0\n'
   check "second run opencode.json byte-identical" cmp -s "$TMP/first.json" "$JSON1"
+  check "second run AGENTS.md byte-identical" cmp -s "$TMP/first-AGENTS.md" "$AGENTS1"
   ENV_HASH2="$(sha256sum -- "$ENV1" | awk '{print $1}')"
   check "second run opencode.env hash identical" test "$ENV_HASH2" = "$ENV_HASH1"
 fi

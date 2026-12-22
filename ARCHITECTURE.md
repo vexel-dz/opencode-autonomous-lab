@@ -1,6 +1,6 @@
 # Architecture - OpenCode Autonomous Lab
 
-This document describes the shipped lab: what the repository contains, how configuration is rendered, where the trust boundaries are, how work is routed through a flat agent roster, how encrypted backups protect (and fail to protect) the host, and how the known failure modes behave. Operator instructions, agent/MCP tables, and troubleshooting steps live in `README.md`; this file is the deeper design record.
+This document describes the shipped lab: what the repository contains, how configuration is rendered, where the trust boundaries are, how work is routed through a flat agent roster, how the project setup wizard and license gate sit behind human gates, how encrypted backups protect (and fail to protect) the host, and how the known failure modes behave. Operator instructions, agent/MCP tables, and troubleshooting steps live in `README.md`; this file is the deeper design record.
 
 ## 1. Scope: shipped vs operator-provided
 
@@ -41,6 +41,8 @@ systemd timer 03:00 -> opencode-backup -> encrypted snapshot
                                           (optional off-host sync)
 ```
 
+The Universal Keygen is a separate operator service on the same loopback boundary (`127.0.0.1:8095`, installed at `<KEYGEN_HOME>`): it is not shipped in this repository, and only its public verification pem is referenced by the blueprint.
+
 There is no organizational layer between the operator and the specialist pool. The orchestrator is a router, not an authority: it can assign work to agents, but it cannot approve a release, issue a license, set a price, or claim a delivery. Those decisions are reserved to the operator (section 6). The roster is engineering-only: the `advisor` is read-only, and every other agent is an engineering, data, or operations specialist.
 
 Trust zones:
@@ -75,10 +77,12 @@ Nothing operator-specific is committed. Deployment is a one-way rendering pipeli
 
 1. Validate inputs. `deploy.sh` requires absolute install paths and rejects relative paths, `/`, `..`, spaces, `%`, control characters, and shell/sed metacharacters (`& | \ " $` and backtick). Secrets are validated against `[A-Za-z0-9._~+/=:@-]` and a placeholder denylist; failures exit without echoing any value. No tracing is ever enabled.
 2. Probe capability. Deploy captures `opencode serve --help` (with an isolated HOME so the probe writes no state) and enables `--auto` in the unit only when an anchored help line advertises it.
-3. Render the JSON with python3, not sed: load `config/opencode.template.json`, walk every string replacing the single sentinel `@WORKSPACE_ROOT@`, dump preserving loaded key order with two-space indent. The render fails if any `@PLACEHOLDER@` remains or if the output matches a credential shape. Template secrets stay as `{env:FREELLMAPI_API_KEY}` and `{env:GITHUB_PERSONAL_ACCESS_TOKEN}` references; values never enter the JSON.
+3. Render the JSON with python3, not sed: load `config/opencode.template.json`, walk every string replacing the sentinel `@WORKSPACE_ROOT@` (in this template, the MCP workspace root, rendered from `WORKSPACE_ROOT`, default `$HOME/projects`), dump preserving loaded key order with two-space indent. The render fails if any `@PLACEHOLDER@` remains or if the output matches a credential shape. Template secrets stay as `{env:FREELLMAPI_API_KEY}` and `{env:GITHUB_PERSONAL_ACCESS_TOKEN}` references; values never enter the JSON.
 4. Write `opencode.env` from a temp file under `umask 077` using `printf '%s=%s\n'` (never shell expansion into a heredoc), chmod 600.
 5. Render the three systemd templates with the same python approach: substitute user, home, workdir, binary path, port/hostname, backup paths, and the probed auto flag; fail on any remaining placeholder.
 6. Install with explicit modes: rendered JSON and env file 600 (and `chown`ed to `SERVICE_USER` when it differs from the invoking user, with `OPENCODE_HOME` made traversable at 711), helper scripts 755, units 644. A differing previous `opencode.json` is preserved first as a mode-600 `.bak.<timestamp>.secret` file; identical renders are detected by SHA-256 and reported unchanged, which is what makes deploy idempotent.
+
+`config/AGENTS.md` is rendered separately with the same python approach: `@WORKSPACE_ROOT@` becomes `OPERATOR_HOME` (default `$HOME`) and `<KEYGEN_HOME>` becomes `KEYGEN_HOME` (default: the keygen install directory on the operator host), because the wizard and licensing paths in the constitution are home-relative (`projects/`, `.vexel-secrets/`). The rendered file is installed atomically at mode 644, and a remaining placeholder fails the deploy. The JSON template keeps its own meaning: there `@WORKSPACE_ROOT@` is the MCP workspace root rendered from `WORKSPACE_ROOT`.
 
 `DRY_RUN=1` runs steps 1-5 into temp files and prints the plan (including the probe outcome) while writing nothing. `TEST_ROOT=<dir>` redirects every output root under one directory and implies `SKIP_SYSTEMD=1`, so the full pipeline is exercisable without host effects. The rendered web unit binds `--hostname 127.0.0.1 --port 4096` and loads secrets only through the absolute `EnvironmentFile=`.
 
@@ -98,6 +102,8 @@ The roster has three behavioral layers:
 - **`orchestrator` (plugin-provided default agent).** Drives `fd-task -> fd-review -> fd-execute -> fd-verify -> fd-done`, routes to named agents or categories (`cognition`, `execution`, `verification`, `governance`, `specialist`), and collects results. It is not in the JSON map and not a markdown agent. It delegates source changes instead of writing them.
 - **Execution agents.** `build` and `plan` are the primary modes; `architect`, `backend`, `frontend`, `security`, `qa`, `devops-sre`, `docs`, `build-resolver`, `data`, `infra`, and the 16 markdown specialists are subagents. Waves stay at 3-4 files, and no two subagents edit one file in the same wave.
 
+The operating constitution (`config/AGENTS.md`, rendered into `OPENCODE_HOME` by deploy) codifies the same split: role separation, the four human gates, the $0 rules, the seven-dimension project setup wizard, and the keygen/Ed25519 licensing model. It is the behavioral contract; this document is the design record behind it.
+
 MCP trust properties that shape operations:
 
 - 10 local servers run as subprocesses of the service. Nine launch through `npx -y <pkg>@<version>` or `uvx <pkg>==<version>` with exact version pins; `github_mcp` runs the official `github/github-mcp-server` Docker image pinned by digest. Pins make starts reproducible, but `npx`/`uvx` still resolve packages at first start, so a cold cache needs network (or a pre-warmed cache), and Dependabot cannot see versions or digests embedded in the template JSON - refresh them manually and re-deploy.
@@ -114,17 +120,27 @@ The agent can write code and run commands, but it has no authority over the oper
 | # | Gate | Operator action | Why the agent cannot cross it |
 |---|---|---|---|
 | 1 | Offline release sign-off | Tests and approves the exported offline build before delivery | The repository ships no release-signing or delivery mechanism; the agent can only produce a candidate export and summarize it |
-| 2 | License key issuance | Issues customer keys with `VexelKeygen` and the offline private key | No license generator, private key, or key material is shipped or reachable from the agent's config |
-| 3 | Pricing, warranty, customizations | Sets `DZD` price, warranty, and scope with the client | No pricing data or client terms exist in the repository or the agent context |
+| 2 | License key issuance | Issues customer keys through the loopback Universal Keygen (`http://127.0.0.1:8095` or `vexel-keygen` at `<KEYGEN_HOME>`) | No license generator or signing capability is shipped or reachable from the agent's config; only the public pem is referenced |
+| 3 | Pricing, warranty, customizations | Sets price, warranty, and scope with the client | No pricing data or client terms exist in the repository or the agent context |
 | 4 | Field delivery and replacement | Installs on site, handles media and hardware, supports the customer | Delivery is physical; no agent tool can perform or truthfully claim it |
 
 When a task reaches a gate, the correct behavior is to stop and hand the operator a summary of what is ready for a decision. The read-only `advisor` reinforces the boundary at the front of the workflow, and the orchestrator's pipeline (`fd-verify`, `fd-done`) is where a task is parked for operator review rather than self-approved.
+
+### License keygen and the Ed25519 offline gate
+
+The keygen is an operator tool installed at `<KEYGEN_HOME>` and bound to loopback (`http://127.0.0.1:8095`), with a `vexel-keygen` CLI equivalent. It is not part of this repository and is never exposed beyond the host.
+
+- **Issuance (Gate 2).** The operator chooses the product and validity (trial days or quota), and the keygen signs the license. The agent never creates, signs, guesses, or embeds a key.
+- **Verification.** A licensed product checks the Ed25519 signature offline against the public pem at `@WORKSPACE_ROOT@/.vexel-secrets/vexel-public.pem`. No network call and no secret on the client are needed.
+- **Trial and tamper controls.** Trial days or quotas are part of the license, and clock-tamper detection runs before an expiry date is trusted.
+- **Boundary.** Only the public pem is referenced by the blueprint; the keygen's signing operations stay on the operator host and out of the repository and the agent context.
 
 The $0 controls in the architecture:
 
 - **Approved model set only.** Three free-tier models, one loopback provider, no paid provider configured. A model id in the gateway catalog is not an approval.
 - **Stop on 429 or provider error.** No retry loop, no model rotation to dodge a limit, no paid fallback. Free-tier work waits; it never bills.
 - **Small incremental steps.** 3-4 files per step, saved to disk, so a rate limit or crash loses at most one step.
+- **Native-first stacks.** The setup wizard defaults to lightweight native choices (Go + SQLite WAL, vanilla web UI, Kotlin Android, C# WPF or Rust desktop): fewer dependencies, smaller offline exports, and no framework tax on a disconnected host.
 - **Clean release exports.** Delivery packages are built from a clean export with no `.env` files, no rendered host config, and no development secrets.
 - **Operator-driven upgrades.** `autoupdate` is `notify`; binary upgrades are deliberate, and deploy is re-run afterward so the serve-flag probe matches the new binary.
 
@@ -167,8 +183,36 @@ The dominant control remains `SERVICE_USER`. Hardening flags do not contain a ro
 - Names are restricted to `^[a-z0-9][a-z0-9-]{0,39}$`; existing targets are refused. `PROJECTS_ROOT` must be absolute, not `/`, free of `..` and control characters, and never inside `/etc`, `/usr`, `/bin`, or the OpenCode config directory.
 - Each project is its own `git init -b main` repository with a seeded `.gitignore` (env files, keys, archives, databases, `node_modules`, `.opencode/`) and launches OpenCode inside that directory, probing the global `--auto` flag capture-first before exec.
 - The global agent still runs with `permission."*": "allow"` and the MCP filesystem/sqlite scopes follow the deployed `WORKSPACE_ROOT` (rendered from `@WORKSPACE_ROOT@`), so projects under that root share one trust domain. Isolation keeps workspaces, git history, and stray secret files tidy; it must not be relied on as a security boundary between mutually distrustful users.
+- On a new build idea, the orchestrator runs the setup wizard in the new workspace: it presents the seven numbered dimensions, saves `project-wizard.json` plus `justfile`, and only then writes application code. Section 10 documents the dimensions and the license gate.
 
-## 10. Failure modes
+## 10. Build factory operating model: setup wizard and license gate
+
+The operating constitution (`config/AGENTS.md`) defines how a new product is shaped before code is written and how it is licensed after it is built. Both flows are operator-gated and both are recorded on disk.
+
+### Project setup wizard
+
+For a new build idea where no wizard config exists yet (`@WORKSPACE_ROOT@/projects/<slug>/project-wizard.json`), Phase 1 runs before any application code: create the workspace with `new-lab-project <slug>`, inspect the installed host SDKs (`go`, `rustc`, `dotnet`, `node`, `python3`, `adb`), and present exactly seven numbered dimensions, each with a clearly marked Recommended option:
+
+1. **Target Platforms** - Web, Desktop, Android (wireless `adb`), or **All Platforms (Recommended: unified API + Web + Desktop + Android)**.
+2. **Backend Language & DB** - **Go (`net/http`/`chi`) + SQLite WAL (Recommended)**, Python FastAPI + SQLite/PostgreSQL, TypeScript/Node + SQLite WAL, or C# `.NET 9` Minimal API + SQLite.
+3. **Frontend Language & UI** - **vanilla HTML5/CSS3/JS (Recommended)**, Vite + React + TypeScript + Tailwind, or native platform UI (C# WPF / Rust Slint desktop, Kotlin Jetpack Compose Android).
+4. **Dynamic Multi-Device UI & Custom Branding** (one umbrella dimension) - app name, brand name (default Vexel Soft), primary color, logo mode (generated SVG or uploaded file), welcome/first-launch page, and an adaptive layout for desktop wide-screen, web browser, and phone portrait with an Arabic RTL / French / English toggle.
+5. **Deployment & Hosting Mode** - **offline-first + local LAN Wi-Fi sync (Recommended)**, self-hosted server (Docker/systemd behind Caddy), cloud-hosted SaaS, or hybrid (offline SQLite + `sync_outbox` background sync).
+6. **Licensing Model** - Free (unlicensed, first-launch admin setup only) or **Paid/Trial (Recommended: Ed25519 offline license gate)** with trial days/quotas and clock-tamper protection.
+7. **Build & Export Targets** - Linux binary, Windows `.exe`, Android `.apk` (wireless `adb`), and a clean offline handover archive under `dist/`.
+
+Phase 2 begins only after the operator answers: save `project-wizard.json` and `justfile`, generate the SVG logo, welcome page, and adaptive multi-device UI shell, build the backend and clients in 3-4 file waves, and stop at Human Gate #1.
+
+### License keygen and the Ed25519 gate
+
+The keygen is an operator tool installed at `<KEYGEN_HOME>` and bound to loopback (`http://127.0.0.1:8095`), with a `vexel-keygen` CLI equivalent. It is not shipped in this repository and is never exposed beyond the host.
+
+- The operator issues every customer key manually (Gate 2), choosing the product and validity (trial days or quota).
+- Licensed products verify offline with Ed25519 against the public pem at `@WORKSPACE_ROOT@/.vexel-secrets/vexel-public.pem`; verification needs no network and no secret on the client.
+- Trial limits and clock-tamper checks make an expired license or a rolled-back clock fail closed.
+- The agent never creates, signs, guesses, or embeds a key, and the keygen's signing operations never enter the repository or the agent context; the public pem is the only key artifact referenced.
+
+## 11. Failure modes
 
 | Failure | Effect | Shipped mitigation / operator action |
 |---|---|---|
@@ -192,6 +236,6 @@ The dominant control remains `SERVICE_USER`. Hardening flags do not contain a ro
 
 Maintenance notes: `autoupdate` is `notify` in the template, so binary upgrades are deliberate; after upgrading OpenCode, re-run `deploy.sh` so the serve-flag probe re-evaluates. MCP pins (npx/uvx versions and the `github_mcp` image digest) inside `config/opencode.template.json` are invisible to Dependabot and must be refreshed manually. Copied skills may trip naive secret scanners with their own detection patterns; judge hits in `config/skills` by whether a value is a live credential, not by pattern alone. The shipped `.gitignore` excludes env files, keys, archives and sidecars, databases, `*.bak.*` backups, `service.json`, and build output.
 
-## 11. Platforms
+## 12. Platforms
 
 Target platform: Debian/Ubuntu on a single trusted host, OpenCode v2.6.6, Caddy 2.6.2 from apt (directive spelling `basicauth`; newer Caddy uses `basic_auth`), FreeLLMAPI on loopback port 3001. `bootstrap-server.sh` targets Debian/Ubuntu and exits clearly on other operating systems in real runs. Windows use is client-only for the optional LAN front door: open `https://opencode.local` from a Windows host browser with the Caddy local CA trusted; WSL is for terminal/SSH work, with the UI served through the same Caddy path rather than any WSL-local shortcut. The default supported deployment remains loopback on the host itself.

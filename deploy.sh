@@ -10,6 +10,9 @@
 # Environment (all optional except the secrets):
 #   OPENCODE_HOME     config dir          (default: $HOME/.config/opencode)
 #   WORKSPACE_ROOT    project root        (default: $HOME/projects)
+#   OPERATOR_HOME     operator home for the AGENTS.md render (default: $HOME)
+#   KEYGEN_HOME       keygen install dir for AGENTS.md (default:
+#                     /opt/vexel-keygen)
 #   PREFIX            install prefix      (default: /usr/local; scripts go to
 #                                          $PREFIX/bin, or to $PREFIX itself
 #                                          when it already ends in /bin)
@@ -207,9 +210,42 @@ os.chmod(dst, 0o644)
 PY
 }
 
+render_agents_md() {
+  local src="$SCRIPT_DIR/config/AGENTS.md"
+  local dst="$OPENCODE_HOME/AGENTS.md"
+  local tmp rc=0
+  tmp="$(mktemp "$OPENCODE_HOME/.AGENTS.md.XXXXXX")" \
+    || die "cannot create a temp file for AGENTS.md in $OPENCODE_HOME"
+  python3 - "$src" "$tmp" "$OPERATOR_HOME" "$KEYGEN_HOME" <<'PY' || rc=$?
+import re
+import sys
+
+src, dst, operator_home, keygen_home = sys.argv[1:5]
+
+with open(src, encoding="utf-8") as fh:
+    text = fh.read()
+
+text = text.replace("@WORKSPACE_ROOT@", operator_home)
+text = text.replace("<KEYGEN_HOME>", keygen_home)
+
+if re.search(r"@[A-Z_]+@|<[A-Z_]+>", text):
+    print("deploy: error: rendered AGENTS.md still contains a placeholder", file=sys.stderr)
+    sys.exit(1)
+
+with open(dst, "w", encoding="utf-8") as fh:
+    fh.write(text)
+PY
+  if (( rc != 0 )); then
+    rm -f -- "$tmp"
+    die "cannot render config/AGENTS.md"
+  fi
+  chmod 644 "$tmp"
+  mv -f -- "$tmp" "$dst"
+}
+
 copy_config_assets() {
   if [[ -f "$SCRIPT_DIR/config/AGENTS.md" ]]; then
-    cp -a -- "$SCRIPT_DIR/config/AGENTS.md" "$OPENCODE_HOME/AGENTS.md"
+    render_agents_md
   else
     printf 'deploy: warning: config/AGENTS.md not found in repo; skipping\n' >&2
   fi
@@ -364,6 +400,10 @@ fi
 # --- Configuration defaults -------------------------------------------------------
 OPENCODE_HOME="${OPENCODE_HOME:-$HOME_DIR/.config/opencode}"
 WORKSPACE_ROOT="${WORKSPACE_ROOT:-$HOME_DIR/projects}"
+# @WORKSPACE_ROOT@ in config/AGENTS.md denotes the operator home (the parent
+# of projects/ and .vexel-secrets/), not the MCP workspace root.
+OPERATOR_HOME="${OPERATOR_HOME:-$HOME_DIR}"
+KEYGEN_HOME="${KEYGEN_HOME:-/opt/vexel-keygen}"
 PREFIX="${PREFIX:-/usr/local}"
 SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
 SERVICE_USER="${SERVICE_USER:-$CURRENT_USER}"

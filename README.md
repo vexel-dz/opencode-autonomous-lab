@@ -2,7 +2,7 @@
 
 A reproducible, self-hosted OpenCode blueprint for a **solo operator running a local software build factory** on one Debian/Ubuntu machine. The control plane is loopback-bound (`127.0.0.1`): AI drafts, structures, and compiles software; the operator alone decides what ships, who gets a license, what it costs, and how it is delivered.
 
-The blueprint ships a 13-entry JSON agent map, 17 agent markdown files (the read-only `advisor` plus 16 curated specialists), 20 skill directories (99 files), 12 MCP entries (8 enabled, 4 disabled), two plugins, systemd deployment, and encrypted daily backups. It targets offline/LAN software sold hand-to-hand, so the default deployment has no internet-facing listener and depends on no cloud service.
+The blueprint ships a 13-entry JSON agent map, 17 agent markdown files (the read-only `advisor` plus 16 curated specialists), 20 skill directories (99 files), 12 MCP entries (8 enabled, 4 disabled), two plugins, systemd deployment, and encrypted daily backups. Its operating constitution also defines the build-factory workflow: a seven-dimension project setup wizard and a loopback-only license keygen with Ed25519 offline verification. It targets offline/LAN software sold hand-to-hand, so the default deployment has no internet-facing listener and depends on no cloud service.
 
 This repository ships the portable blueprint - templates, scripts, and sanitized configuration - not any operator's live host. It contains no secret values and no rendered live configuration. Secrets are supplied at deploy time through environment variables and are rendered only into a mode-0600 environment file on the target host.
 
@@ -90,18 +90,44 @@ The AI drafts, structures, and compiles code; it makes no commercial, licensing,
 
 | # | Gate | The operator does | The AI must |
 |---|---|---|---|
-| 1 | **Offline release sign-off** | Tests and approves the exported offline build before any customer delivery. | Stop at a ready-to-test export and summarize its state. Never claim a build is approved, released, or delivered. |
-| 2 | **License key issuance** | Issues each customer key manually with `VexelKeygen` and the offline private key. | Never create, sign, guess, or embed license keys or private key material. |
-| 3 | **Pricing, warranty and customizations** | Sets the `DZD` price, warranty terms, and custom scope directly with the client. | Never quote a price, promise warranty, or commit to custom scope. |
+| 1 | **Offline release sign-off** | Tests and approves the exported offline build under `dist/` before any customer delivery. | Stop at a ready-to-test export and summarize its state. Never claim a build is approved, released, or delivered. |
+| 2 | **License key issuance** | Issues each customer key manually through the Universal Keygen (`http://127.0.0.1:8095` or the `vexel-keygen` CLI at `<KEYGEN_HOME>`). | Never create, sign, guess, or embed license keys. It may only verify a key against the operator's public pem. |
+| 3 | **Pricing, warranty and customizations** | Sets the price, warranty terms, and custom scope directly with the client. | Never quote a price, promise warranty, or commit to custom scope. |
 | 4 | **Field delivery and replacement** | Handles physical installation, media, hardware replacement, and on-site support. | Never claim a delivery, installation, or replacement happened. |
 
-These gates are structurally outside the agent's reach: this repository ships no license generator, no private key, no pricing data, and no delivery tooling. When a task reaches a gate, the correct behavior is to stop and hand the operator a clear summary of what is ready for a decision.
+These gates are structurally outside the agent's reach: this repository ships no license generator, no signing capability, no pricing data, and no delivery tooling. The keygen lives on the operator host at `<KEYGEN_HOME>`, and only its public verification pem is referenced by the blueprint. When a task reaches a gate, the correct behavior is to stop and hand the operator a clear summary of what is ready for a decision.
+
+## Project setup wizard (7 dimensions + Phase 2)
+
+For a new build idea, the orchestrator runs a mandatory setup wizard before any application code is written. It applies when the project has no wizard config yet - in this blueprint, `@WORKSPACE_ROOT@/projects/<slug>/project-wizard.json`.
+
+**Phase 1 - initialize and ask.** Create the workspace with `new-lab-project <slug>`, inspect the installed host SDKs (`go`, `rustc`, `dotnet`, `node`, `python3`, `adb`), and present a menu with a clearly marked **Recommended** option for each of the seven numbered dimensions:
+
+1. **Target Platforms** - Web App, Desktop App, Android App (wireless `adb`), or **All Platforms (Recommended: unified API + Web + Desktop + Android)**.
+2. **Backend Language & DB** - **Go (`net/http`/`chi`) + SQLite WAL (Recommended: one fast native binary)**, Python FastAPI + SQLite/PostgreSQL, TypeScript/Node + SQLite WAL, or C# `.NET 9` Minimal API + SQLite.
+3. **Frontend Language & UI** - **pure HTML5 + CSS3 + vanilla JS/TS (Recommended: zero-framework static)**, Vite + React + TypeScript + Tailwind, or native platform UI (C# WPF / Rust Slint desktop, Kotlin Jetpack Compose Android).
+4. **Dynamic Multi-Device UI & Custom Branding** (one umbrella dimension) - app name, brand name (default **Vexel Soft**), primary color, logo mode (SVG generated for the idea or an uploaded file), welcome/first-launch page, and an adaptive layout for desktop wide-screen, web browser, and phone portrait with an Arabic RTL / French / English toggle.
+5. **Deployment & Hosting Mode** - **offline-first + local LAN Wi-Fi sync (Recommended)**, self-hosted server (Docker/systemd behind Caddy), cloud-hosted SaaS, or hybrid (offline SQLite + `sync_outbox` background sync).
+6. **Licensing Model** - Free (unlicensed, first-launch admin setup only) or **Paid/Trial (Recommended: Ed25519 offline license gate)** with trial days/quotas and clock-tamper protection.
+7. **Build & Export Targets** - Linux binary, Windows `.exe`, Android `.apk` (wireless `adb`), and a clean offline handover archive under `dist/`.
+
+**Phase 2 - save and build.** Only after the operator answers: save `project-wizard.json` and `justfile`, generate the SVG logo, welcome page, and adaptive multi-device UI shell, then build the backend and clients in 3-4 file waves and stop at **Human Gate #1 (Offline Release Sign-Off)**.
+
+## License keygen and the Ed25519 offline gate
+
+Licensing is operator work performed on the host through a loopback-only keygen. The keygen is installed at `<KEYGEN_HOME>` and is reached at `http://127.0.0.1:8095` or through its `vexel-keygen` CLI. It is not part of this repository and is never exposed beyond the host.
+
+- **Operator issues keys (Gate #2).** The operator chooses the product and validity (trial days or quota), and the keygen signs the license.
+- **Offline verification is public-key only.** A licensed product verifies the Ed25519 signature against the operator's public pem at `@WORKSPACE_ROOT@/.vexel-secrets/vexel-public.pem`. No network call and no secret on the client are needed.
+- **Trial and tamper controls.** The Paid/Trial option can carry trial days or quotas, and the product checks for clock tampering before trusting an expiry date.
+- **Agent boundary.** The AI never creates, signs, guesses, or embeds a license key and never performs the keygen's signing operations; the public pem is the only key artifact it can reference.
 
 ## $0 token and build discipline
 
 - **Free-tier only.** Route only to the approved models in [Models](#models). Never switch to a paid model, never enable billing, and never "just try" a paid provider to get past a failure.
 - **Stop on 429.** On any HTTP 429 or provider error, stop immediately and report to the operator. Do not retry in a loop and do not rotate models to dodge a rate limit.
 - **Small steps, saved to disk.** Change at most 3-4 files per step and save each step to disk before starting the next. Recoverable progress beats one long unattended run.
+- **Native-first.** Prefer lightweight native stacks (Go + SQLite WAL, vanilla HTML/CSS/JS, Kotlin Android, C# WPF or Rust desktop): fewer moving parts, smaller exports, and no framework tax on an offline host.
 - **Clean release exports.** Never deliver from a dirty development tree. Export a clean offline package with zero development secrets, no `.env` files, and no rendered host configuration.
 
 ## Models
@@ -169,7 +195,7 @@ The gateway catalog may list many more model IDs. The catalog is not an approval
 - **Pipeline only.** Work flows through `fd-task -> fd-review -> fd-execute -> fd-verify -> fd-done`. Stages are not skipped; a trivial single-file change may skip review and verify with the reason recorded in `STATE.md`.
 - **Atomic waves.** Keep each subagent wave to 3-4 files and never assign two subagents to the same file in one wave.
 - **Category routing.** Agents are grouped as `cognition`, `execution`, `verification`, `governance`, and `specialist`; the orchestrator may route to a category instead of a named agent.
-- **Constitution.** `config/AGENTS.md` is the operating constitution and is byte-identical to the operator's deployed copy. It defines role separation, the human gates, the $0 discipline, and the engineering defaults for offline/LAN products.
+- **Constitution.** `config/AGENTS.md` is the operating constitution, kept as a sanitized copy with two portable placeholders (`@WORKSPACE_ROOT@` for the operator home and `<KEYGEN_HOME>` for the keygen install); `deploy.sh` renders them when installing the file into `OPENCODE_HOME`. It defines role separation, the four human gates, the $0 discipline, the seven-dimension project setup wizard, the loopback keygen and Ed25519 offline license gate, and the engineering defaults for offline/LAN products.
 
 ## MCP servers
 
@@ -201,7 +227,7 @@ The template defines exactly 12 MCP ids: 8 enabled and 4 disabled. Ten are local
 
 Other MCP notes:
 
-- `@WORKSPACE_ROOT@` in the sqlite and filesystem commands is a deploy-time sentinel replaced with the rendered `WORKSPACE_ROOT` (default `$HOME/projects`), so sqlite uses `@WORKSPACE_ROOT@/dev.db` and the filesystem server is scoped to that same root.
+- `@WORKSPACE_ROOT@` in the sqlite and filesystem commands is the MCP workspace root, rendered at deploy time from `WORKSPACE_ROOT` (default `$HOME/projects`). sqlite uses `@WORKSPACE_ROOT@/dev.db` and the filesystem server is scoped to that same root. In `config/AGENTS.md` the same token means the operator home instead - see [Template placeholders](#template-placeholders).
 - `github_mcp` is the official `github/github-mcp-server` image pinned by digest; `tokenOptimizer` is no longer shipped in the blueprint. A host that still has the old rendered config may show `tokenOptimizer` as a literal entry in the live `opencode.json` until the next `./deploy.sh` re-renders it from the template - it is not injected by a plugin (the live plugins are only FlowDeck and `opencode-mem`).
 - Pins live inside `config/opencode.template.json`. Dependabot does not propose updates for `npx`/`uvx` versions or the Docker digest embedded in JSON, so refresh pins manually: edit the template, re-run `./deploy.sh`, and confirm every MCP server reconnects.
 - If you enable `grep_app` or `websearch`, treat them as remote-untrusted: their text enters an agent with shell and edit permissions. Remove the id from `FLOWDECK_DISABLE_MCP` and flip `enabled` only if that trade-off is acceptable on your host.
@@ -229,14 +255,24 @@ With no flag, under `sudo`, it installs only what is missing: base tools (`ca-ce
 - Rendering: `config/opencode.template.json` is rendered with python3 (JSON load, string walk replacing `@WORKSPACE_ROOT@`, JSON dump) into a mode-0600 `opencode.json` under `OPENCODE_HOME` (default `$HOME/.config/opencode`). Rendering fails if any `@PLACEHOLDER@` remains or if the rendered text matches a credential shape. Absolute paths used for install roots are validated (no relative paths, `..`, spaces, `%`, or shell/sed metacharacters).
 - Previous config: a differing existing `opencode.json` is first saved beside the target as `opencode.json.bak.<timestamp>.secret` with mode 600. That backup contains secrets: verify the new install, then delete the `.bak.<timestamp>.secret` file.
 - Secret env file: both tokens are written to `opencode.env` in `OPENCODE_HOME` with mode 600 (`umask 077`). The rendered web unit loads it with an absolute `EnvironmentFile=` path; no secret is ever written into a unit file.
-- Assets and helpers: `config/AGENTS.md`, the agent markdown files in `config/agents`, and the tree under `config/skills` are copied into `OPENCODE_HOME`. Existing `memory/`, `dcp.jsonc`, and `opencode-mem.jsonc` are never touched. `scripts/new-lab-project` and `scripts/opencode-backup` are installed mode 755 into `$PREFIX/bin` (default `/usr/local/bin`).
+- Assets and helpers: `config/AGENTS.md` is rendered (placeholders substituted, mode 644, atomic install), the agent markdown files in `config/agents` and the tree under `config/skills` are copied into `OPENCODE_HOME`. Existing `memory/`, `dcp.jsonc`, and `opencode-mem.jsonc` are never touched. `scripts/new-lab-project` and `scripts/opencode-backup` are installed mode 755 into `$PREFIX/bin` (default `/usr/local/bin`).
 - Units: `systemd/opencode-web.service`, `systemd/opencode-backup.service`, and `systemd/opencode-backup.timer` are rendered (all placeholders substituted, no placeholder may remain) and installed mode 644 into `SYSTEMD_DIR` (default `/etc/systemd/system`). Unless `SKIP_SYSTEMD=1`, deploy runs `daemon-reload`, enables `opencode-web.service` and `opencode-backup.timer`, and restarts the web service. It does not use internal `sudo`, so run it as the intended `SERVICE_USER` (or install with `SKIP_SYSTEMD=1` and activate manually). `SERVICE_USER` defaults to the invoking user; when it differs, deploy `chown`s `opencode.json` and `opencode.env` to that user (mode 600) and makes `OPENCODE_HOME` traversable (mode 711).
 - Plugins are installed best-effort (two plugins: `@dv.nghiem/flowdeck` and `opencode-mem`, via the CLI with an npm fallback); a failure warns and continues, which matters for the plugin-provided `orchestrator`.
 - Auto-approval probe: deploy captures `opencode serve --help` output and includes `--auto` in the rendered unit only if the binary advertises it on a help line. On the verified v2.6.6 binary it does not, so the unit omits the flag and zero-prompt behavior comes from `permission."*": "allow"` (see Troubleshooting).
 - Test modes: `DRY_RUN=1` (or `--dry-run`) renders to a temp directory, prints the plan including the probe result, and writes nothing to any target. `TEST_ROOT=<dir>` redirects every output root under `<dir>` and implies `SKIP_SYSTEMD=1` (plugins skipped unless `PLUGIN_INSTALL=1`), so the full install path can be exercised with zero host effects.
 - The final summary prints only masked status and short SHA-256 prefixes. Never run deploy with shell tracing enabled; traced expansions would leak secret variables to stderr.
 
-Key environment inputs: `OPENCODE_HOME`, `WORKSPACE_ROOT`, `PREFIX`, `SYSTEMD_DIR`, `SERVICE_USER`, `SERVICE_WORKDIR`, `SERVICE_PORT` (4096), `SERVICE_HOSTNAME` (127.0.0.1), `OPENCODE_BIN`, `BACKUP_DIR`, `SKIP_SYSTEMD`, `DRY_RUN`, `TEST_ROOT`, `PLUGIN_INSTALL`. Read the header of `deploy.sh` for the full contract.
+Key environment inputs: `OPENCODE_HOME`, `WORKSPACE_ROOT`, `OPERATOR_HOME`, `KEYGEN_HOME`, `PREFIX`, `SYSTEMD_DIR`, `SERVICE_USER`, `SERVICE_WORKDIR`, `SERVICE_PORT` (4096), `SERVICE_HOSTNAME` (127.0.0.1), `OPENCODE_BIN`, `BACKUP_DIR`, `SKIP_SYSTEMD`, `DRY_RUN`, `TEST_ROOT`, `PLUGIN_INSTALL`. `OPERATOR_HOME` defaults to `$HOME` and `KEYGEN_HOME` to the operator host's keygen install directory; both feed the `config/AGENTS.md` render only. Read the header of `deploy.sh` for the full contract.
+
+### Template placeholders
+
+Two portable placeholders stand in for operator-host paths; neither ever expands to a committed literal. `@WORKSPACE_ROOT@` has a different meaning per file because two render paths consume it:
+
+- In `config/opencode.template.json` (MCP arguments), `@WORKSPACE_ROOT@` is the MCP workspace root and renders from `WORKSPACE_ROOT` (default `$HOME/projects`). `sqlite` uses `@WORKSPACE_ROOT@/dev.db` and `filesystem` is scoped to the same root.
+- In `config/AGENTS.md` (the wizard and licensing paths, such as `@WORKSPACE_ROOT@/projects/<slug>/...` and `@WORKSPACE_ROOT@/.vexel-secrets/...`), the same placeholder denotes the **operator home** and renders from `OPERATOR_HOME` (default `$HOME`), because `projects/` and `.vexel-secrets/` are home-relative.
+- `<KEYGEN_HOME>` - the keygen install directory on the operator host (loopback keygen at `http://127.0.0.1:8095` or the `vexel-keygen` CLI). It appears only in `config/AGENTS.md` and renders from `KEYGEN_HOME` (default: the keygen install directory on the operator host); it is never a repository path or a template-JSON value.
+
+`deploy.sh` renders both files at install time and fails closed if any placeholder remains. The public license-verification pem is referenced in the constitution as `@WORKSPACE_ROOT@/.vexel-secrets/vexel-public.pem`, which resolves to `$OPERATOR_HOME/.vexel-secrets/vexel-public.pem`.
 
 ### New project workspaces
 
@@ -245,7 +281,7 @@ Key environment inputs: `OPENCODE_HOME`, `WORKSPACE_ROOT`, `PREFIX`, `SYSTEMD_DI
 ./scripts/new-lab-project demo --no-launch
 ```
 
-`new-lab-project` creates `<name>` under `PROJECTS_ROOT` (default `$HOME/projects`; set `PROJECTS_ROOT` to match a custom `WORKSPACE_ROOT`), validates the name as `^[a-z0-9][a-z0-9-]{0,39}$`, validates `PROJECTS_ROOT` (absolute, not `/`, no `..` or control characters, never inside `/etc`, `/usr`, `/bin`, or `$HOME/.config`), refuses an existing target, runs `git init -b main`, and seeds a project `.gitignore` plus an empty `.opencode/` directory. Without `--no-launch` it execs OpenCode in the new directory, adding the global `--auto` flag only if `opencode --help` advertises it (probed capture-first); otherwise it launches plain `opencode` with a warning, and zero-prompt behavior still comes from the permission config. Project isolation is organizational (one git repository per project, secrets excluded by the seeded `.gitignore`); it is not an OS sandbox.
+`new-lab-project` creates `<name>` under `PROJECTS_ROOT` (default `$HOME/projects`; set `PROJECTS_ROOT` to match a custom `WORKSPACE_ROOT`), validates the name as `^[a-z0-9][a-z0-9-]{0,39}$`, validates `PROJECTS_ROOT` (absolute, not `/`, no `..` or control characters, never inside `/etc`, `/usr`, `/bin`, or `$HOME/.config`), refuses an existing target, runs `git init -b main`, and seeds a project `.gitignore` plus an empty `.opencode/` directory. Without `--no-launch` it execs OpenCode in the new directory, adding the global `--auto` flag only if `opencode --help` advertises it (probed capture-first); otherwise it launches plain `opencode` with a warning, and zero-prompt behavior still comes from the permission config. On a new build idea, the orchestrator then runs the [project setup wizard](#project-setup-wizard-7-dimensions--phase-2) in that workspace and saves `project-wizard.json` plus `justfile` before writing application code. Project isolation is organizational (one git repository per project, secrets excluded by the seeded `.gitignore`); it is not an OS sandbox.
 
 ### Optional LAN front door
 
