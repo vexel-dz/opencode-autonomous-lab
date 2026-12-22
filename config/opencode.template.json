@@ -2880,9 +2880,13 @@
     "github_mcp": {
       "type": "local",
       "command": [
-        "npx",
-        "-y",
-        "@modelcontextprotocol/server-github@2025.4.8"
+        "docker",
+        "run",
+        "-i",
+        "--rm",
+        "-e",
+        "GITHUB_PERSONAL_ACCESS_TOKEN",
+        "ghcr.io/github/github-mcp-server@sha256:7eae7f2c66ead4304e5695676cdcb17469fbf3eaa557c1fcb664adb934af7bf6"
       ],
       "environment": {
         "GITHUB_PERSONAL_ACCESS_TOKEN": "{env:GITHUB_PERSONAL_ACCESS_TOKEN}"
@@ -2939,15 +2943,6 @@
         "npx",
         "-y",
         "@modelcontextprotocol/server-sequential-thinking@2.2.2"
-      ],
-      "enabled": true
-    },
-    "tokenOptimizer": {
-      "type": "local",
-      "command": [
-        "npx",
-        "-y",
-        "token-optimizer-mcp@2.17.0"
       ],
       "enabled": true
     },

@@ -126,15 +126,29 @@ check(
 # --- 3. MCP servers ----------------------------------------------------------------
 EXPECTED_MCP = {
     "playwright", "sqlite", "github_mcp", "fetch", "filesystem", "time",
-    "memory", "magic", "sequentialThinking", "tokenOptimizer", "context7",
+    "memory", "magic", "sequentialThinking", "context7",
     "grep_app", "websearch",
 }
 DISABLED_MCP = {"fetch", "magic", "grep_app", "websearch"}
 mcp = cfg.get("mcp") or {}
-check(set(mcp) == EXPECTED_MCP, "mcp ids are exactly the expected 13")
-check(len(mcp) == 13, "mcp has exactly 13 entries")
+check(set(mcp) == EXPECTED_MCP, f"mcp ids are exactly the expected 12 (got {sorted(mcp)})")
+check(len(mcp) == 12, f"mcp has exactly 12 entries (got {len(mcp)})")
+check("tokenOptimizer" not in mcp, "tokenOptimizer is no longer shipped in mcp")
 
-PIN_RE = re.compile(r"@[0-9]+\.[0-9]+\.[0-9]+|==[0-9]+\.[0-9]+\.[0-9]+")
+# Every local command must carry an exact pin: a package version (@x.y.z or
+# ==x.y.z) or a container digest (@sha256:<64 hex>). github_mcp is additionally
+# asserted as an exact argv below, so a truncated or wrong digest cannot pass.
+PIN_RE = re.compile(
+    r"@[0-9]+\.[0-9]+\.[0-9]+|==[0-9]+\.[0-9]+\.[0-9]+|@sha256:[0-9a-f]{64}"
+)
+GITHUB_MCP_IMAGE = (
+    "ghcr.io/github/github-mcp-server@sha256:"
+    "7eae7f2c66ead4304e5695676cdcb17469fbf3eaa557c1fcb664adb934af7bf6"
+)
+GITHUB_MCP_COMMAND = [
+    "docker", "run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN",
+    GITHUB_MCP_IMAGE,
+]
 for mcp_id in sorted(mcp):
     entry = mcp[mcp_id] or {}
     want_enabled = mcp_id not in DISABLED_MCP
@@ -147,12 +161,28 @@ for mcp_id in sorted(mcp):
         cmd = entry.get("command") or []
         check(isinstance(cmd, list) and len(cmd) >= 2, f"mcp {mcp_id} local command present")
         check(all("@latest" not in part for part in cmd), f"mcp {mcp_id} has no @latest")
-        check(any(PIN_RE.search(part) for part in cmd), f"mcp {mcp_id} command pinned (@x.y.z or ==x.y.z)")
+        check(
+            any(PIN_RE.search(part) for part in cmd),
+            f"mcp {mcp_id} command pinned (@x.y.z, ==x.y.z or @sha256:<64 hex>)",
+        )
     elif mcp_type == "remote":
         url = entry.get("url") or ""
         check(url.startswith("https://"), f"mcp {mcp_id} remote url is https")
     else:
         check(False, f"mcp {mcp_id} type is local or remote (got {mcp_type!r})")
+
+# github_mcp: exact argv equality (fixed string), full digest, token by name only.
+gh_cmd = (mcp.get("github_mcp") or {}).get("command") or []
+check(gh_cmd == GITHUB_MCP_COMMAND, f"github_mcp command is exactly {GITHUB_MCP_COMMAND} (got {gh_cmd})")
+check(GITHUB_MCP_IMAGE in gh_cmd, "github_mcp image is pinned by the exact full sha256 digest")
+if "GITHUB_PERSONAL_ACCESS_TOKEN" in gh_cmd:
+    token_index = gh_cmd.index("GITHUB_PERSONAL_ACCESS_TOKEN")
+    check(
+        token_index > 0 and gh_cmd[token_index - 1] == "-e",
+        "github_mcp passes GITHUB_PERSONAL_ACCESS_TOKEN by name after -e (no token value)",
+    )
+else:
+    check(False, "github_mcp command references GITHUB_PERSONAL_ACCESS_TOKEN")
 
 # --- 4. Providers ---------------------------------------------------------------
 providers = cfg.get("provider") or {}
@@ -193,15 +223,8 @@ for api_key_path, api_key_value in iter_api_keys(cfg):
 gh_env = ((mcp.get("github_mcp") or {}).get("environment") or {}).get("GITHUB_PERSONAL_ACCESS_TOKEN")
 check(gh_env == "{env:GITHUB_PERSONAL_ACCESS_TOKEN}", "github_mcp token env is the {env:...} sentinel")
 
-# A-32: the two deprecated pins are documented accepted risk (README table),
-# retained pinned — this fixture records the expected drift explicitly.
-EXPECTED_DEPRECATED_PINS = {
-    "github_mcp": "@modelcontextprotocol/server-github@2025.4.8",
-    "tokenOptimizer": "token-optimizer-mcp@2.17.0",
-}
-for mcp_id, pin in sorted(EXPECTED_DEPRECATED_PINS.items()):
-    cmd = (mcp.get(mcp_id) or {}).get("command") or []
-    check(any(pin in part for part in cmd), f"A-32 fixture: {mcp_id} pinned at documented deprecated {pin}")
+# No deprecated pins are shipped: the only container image is pinned by digest
+# and tokenOptimizer was removed from the blueprint.
 
 # Sentinel must exist in the template so rendering has work to do.
 def contains_sentinel(value):

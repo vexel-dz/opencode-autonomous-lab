@@ -2,7 +2,7 @@
 
 A reproducible, self-hosted OpenCode blueprint for a **solo operator running a local software build factory** on one Debian/Ubuntu machine. The control plane is loopback-bound (`127.0.0.1`): AI drafts, structures, and compiles software; the operator alone decides what ships, who gets a license, what it costs, and how it is delivered.
 
-The blueprint ships a 13-entry JSON agent map, 17 agent markdown files (the read-only `advisor` plus 16 curated specialists), 20 skill directories (99 files), 13 MCP entries (9 enabled, 4 disabled), two plugins, systemd deployment, and encrypted daily backups. It targets offline/LAN software sold hand-to-hand, so the default deployment has no internet-facing listener and depends on no cloud service.
+The blueprint ships a 13-entry JSON agent map, 17 agent markdown files (the read-only `advisor` plus 16 curated specialists), 20 skill directories (99 files), 12 MCP entries (8 enabled, 4 disabled), two plugins, systemd deployment, and encrypted daily backups. It targets offline/LAN software sold hand-to-hand, so the default deployment has no internet-facing listener and depends on no cloud service.
 
 This repository ships the portable blueprint - templates, scripts, and sanitized configuration - not any operator's live host. It contains no secret values and no rendered live configuration. Secrets are supplied at deploy time through environment variables and are rendered only into a mode-0600 environment file on the target host.
 
@@ -65,7 +65,7 @@ OpenCode serve  127.0.0.1:4096   (loopback only, never exposed)
   +--> orchestrator (FlowDeck plugin, default agent)
   |      +--> agents: 13 JSON entries + 17 markdown files
   |      |      +--> FreeLLMAPI  127.0.0.1:3001/v1   (free-tier models)
-  |      +--> 13 MCP entries (9 enabled, 4 disabled)
+  |      +--> 12 MCP entries (8 enabled, 4 disabled)
   |
   +--> opencode.env (mode 600) loaded via EnvironmentFile=
 
@@ -173,20 +173,19 @@ The gateway catalog may list many more model IDs. The catalog is not an approval
 
 ## MCP servers
 
-The template defines exactly 13 MCP ids: 9 enabled and 4 disabled. Local servers are pinned to exact versions; two remote entries are third-party services.
+The template defines exactly 12 MCP ids: 8 enabled and 4 disabled. Ten are local servers and two are remote third-party services. Local servers are pinned exactly - `npx`/`uvx` package versions, or a Docker image digest for `github_mcp`.
 
 | ID | Transport | Command (short) | Enabled | Secret / notes |
 |---|---|---|---|---|
 | `playwright` | local | `npx -y @playwright/mcp@0.0.88 --headless --isolated` | yes | none; pinned exact |
 | `sqlite` | local | `npx -y mcp-server-sqlite-npx@0.8.0 @WORKSPACE_ROOT@/dev.db` | yes | none; workspace-scoped |
-| `github_mcp` | local | `npx -y @modelcontextprotocol/server-github@2025.4.8` | yes | `GITHUB_PERSONAL_ACCESS_TOKEN`; DEPRECATED upstream, accepted-risk pin |
+| `github_mcp` | local | `docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN ghcr.io/github/github-mcp-server@sha256:7eae7f2c66ead4304e5695676cdcb17469fbf3eaa557c1fcb664adb934af7bf6` | yes | `GITHUB_PERSONAL_ACCESS_TOKEN` via `-e` (inherited from the MCP child environment, never in argv) |
 | `fetch` | local | `uvx mcp-server-fetch==2026.12.18` | **no** | none; network fetch surface |
 | `filesystem` | local | `npx -y @modelcontextprotocol/server-filesystem@2.5.0 @WORKSPACE_ROOT@` | yes | none; workspace-scoped |
 | `time` | local | `uvx mcp-server-time==2026.12.18` | yes | none; pinned exact |
 | `memory` | local | `npx -y @modelcontextprotocol/server-memory@2.2.4` | yes | none; pinned exact |
 | `magic` | local | `npx -y @magicuidesign/mcp@2.1.2` | **no** | none; runtime-disabled by the unit |
 | `sequentialThinking` | local | `npx -y @modelcontextprotocol/server-sequential-thinking@2.2.2` | yes | none; pinned exact |
-| `tokenOptimizer` | local | `npx -y token-optimizer-mcp@2.17.0` | yes | none; DEPRECATED upstream, accepted-risk pin |
 | `context7` | local | `npx -y @upstash/context7-mcp@4.9.15` | yes | none; pinned exact |
 | `grep_app` | remote | `https://mcp.grep.app` | **no** | none; third-party, runtime-disabled |
 | `websearch` | remote | `https://mcp.exa.ai/mcp` | **no** | none; third-party, runtime-disabled |
@@ -203,9 +202,16 @@ The template defines exactly 13 MCP ids: 9 enabled and 4 disabled. Local servers
 Other MCP notes:
 
 - `@WORKSPACE_ROOT@` in the sqlite and filesystem commands is a deploy-time sentinel replaced with the rendered `WORKSPACE_ROOT` (default `$HOME/projects`), so sqlite uses `@WORKSPACE_ROOT@/dev.db` and the filesystem server is scoped to that same root.
-- Deprecated pins are accepted risk: `github_mcp` (`@modelcontextprotocol/server-github@2025.4.8`, archived upstream) receives the GitHub token, and `tokenOptimizer` (`token-optimizer-mcp@2.17.0`, unsupported upstream) runs unsandboxed with the service user's privileges. For GitHub work, prefer the official `ghcr.io/github/github-mcp-server` and swap it deliberately.
-- Pins live inside `config/opencode.template.json`. Dependabot does not propose updates for `npx`/`uvx` versions embedded in JSON, so refresh pins manually: edit the template, re-run `./deploy.sh`, and confirm every MCP server reconnects.
+- `github_mcp` is the official `github/github-mcp-server` image pinned by digest; `tokenOptimizer` is no longer shipped in the blueprint. A host that still has the old rendered config may show `tokenOptimizer` as a literal entry in the live `opencode.json` until the next `./deploy.sh` re-renders it from the template - it is not injected by a plugin (the live plugins are only FlowDeck and `opencode-mem`).
+- Pins live inside `config/opencode.template.json`. Dependabot does not propose updates for `npx`/`uvx` versions or the Docker digest embedded in JSON, so refresh pins manually: edit the template, re-run `./deploy.sh`, and confirm every MCP server reconnects.
 - If you enable `grep_app` or `websearch`, treat them as remote-untrusted: their text enters an agent with shell and edit permissions. Remove the id from `FLOWDECK_DISABLE_MCP` and flip `enabled` only if that trade-off is acceptable on your host.
+
+Docker prerequisites for `github_mcp`:
+
+- The OpenCode service user needs Docker socket access (root-equivalent) or the service must run as root. Socket access is effectively host control - keep it on the isolated lab host.
+- Pre-pull or load the digest-pinned image (`docker pull ghcr.io/github/github-mcp-server@sha256:7eae7f2c66ead4304e5695676cdcb17469fbf3eaa557c1fcb664adb934af7bf6`) so offline starts work; a host with no network and no local image cannot start the container.
+- `GITHUB_PERSONAL_ACCESS_TOKEN` must be present in the runtime environment for `-e GITHUB_PERSONAL_ACCESS_TOKEN` to resolve. The value is inherited from the MCP child's environment, never placed in argv (where any local user could read it from the process list).
+- Verify MCP state with `opencode mcp` (list/status) rather than assuming a config reload restarts containers: the container is a child process with its own lifecycle.
 
 ## Install details
 
@@ -361,7 +367,7 @@ Additional rules:
 - `SERVICE_USER` warning: deploy defaults `SERVICE_USER` to the invoking user, so running deploy under `sudo`/`root` runs the fully autonomous agent as root - the agent then owns the host. Prefer a dedicated, unprivileged service user (create it yourself; bootstrap does not create one), set `SERVICE_USER` before deploying, and make sure that user can traverse `OPENCODE_HOME` and write the intended workspace.
 - Environment inheritance: every MCP child process and every agent shell call inherits the service environment, including both tokens in `opencode.env`. Use a separate, fine-grained, read-only GitHub PAT (read-only contents access) for `github_mcp`, exported before deploy so deploy stores that token, and keep your operator `gh` token out of `opencode.env` entirely.
 - Remote MCPs (`grep_app`, `websearch`) are shipped disabled. If you enable them, their text enters a shell-allowed agent - an indirect prompt-injection to execution path. Accept that risk deliberately.
-- Two MCP packages are deprecated upstream and pinned as accepted risk (`github_mcp`, `tokenOptimizer`); they run with the service user's privileges and the GitHub one receives the PAT. See the MCP table.
+- `github_mcp` runs the official `github/github-mcp-server` image pinned by digest, as a Docker container. Docker socket access is root-equivalent: the service user (or root) that can reach the socket can control the host. The GitHub token reaches the container only through `-e` inheritance from the service environment, never argv. See the MCP table.
 - Never commit `opencode.env`, `service.json`, `*.bak.*.secret` files, backup keys, archives (`.enc`/`.hmac`/`.meta`), databases, or Caddy auth env files. The shipped `.gitignore` excludes these patterns.
 - The web unit ships baseline systemd hardening (NoNewPrivileges, PrivateTmp, kernel/control-group protections, syscall architecture restriction, and start-limit burst protection). Do not mistake it for a sandbox: with `permission."*": "allow"` the primary boundary is the service user, the loopback bind, and host isolation.
 - `FLOWDECK_DISABLE_MCP=websearch,grep_app,magic` in the unit is a runtime floor, not a full MCP policy: the other enabled servers still run with the service user's privileges.
@@ -378,7 +384,8 @@ Additional rules:
 - An MCP server is configured but its tools are missing: check the `enabled` flag in `config/opencode.template.json` and the unit's `FLOWDECK_DISABLE_MCP`. `fetch`, `magic`, `grep_app`, and `websearch` are disabled by default; enabling one is a deliberate trust decision (see [MCP servers](#mcp-servers)).
 - Template vs rendered config: `config/opencode.template.json` is the source of truth. The rendered `opencode.json` is disposable output - do not edit it in place; change the template and re-run `./deploy.sh`.
 - `autoupdate` is `notify` in the template: OpenCode will not silently replace the service binary on start; upgrades are operator-driven. When you upgrade OpenCode, re-run `./deploy.sh` so the serve-flag probe and units match the new binary.
-- Refreshing MCP pins: Dependabot is blind to `npx`/`uvx` pins embedded in the template JSON. Update versions in `config/opencode.template.json` deliberately, re-run `./deploy.sh`, and watch each MCP reconnect. First runs also need network (or a warm `npx`/`uv` cache) because pinned packages resolve at server start.
+- Refreshing MCP pins: Dependabot is blind to `npx`/`uvx` pins and the Docker digest embedded in the template JSON. Update versions and the digest in `config/opencode.template.json` deliberately, re-run `./deploy.sh`, and watch each MCP reconnect. First runs also need network (or a warm `npx`/`uv` cache or a pre-loaded image) because pinned packages and images resolve at server start.
+- `github_mcp` container fails to start: check that the service user can reach the Docker socket (`docker ps` as that user), that the digest-pinned image is already pulled or loadable, and that `GITHUB_PERSONAL_ACCESS_TOKEN` is set in the service environment. A config reload does not restart existing containers - check `opencode mcp` list/status and restart `opencode-web.service`.
 - Backup verify/restore refusals: a MAC failure means the archive was tampered with or corrupted - restore refuses and writes nothing; do not bypass it for current-format archives. Legacy archives require `--allow-legacy-archive` (iteration count 10000) and print a warning. A group/other-readable or symlinked key file is refused: fix permissions to mode 600 (or generate a fresh key only if you accept losing archives encrypted with the old key). Key loss = data loss.
 - Plain HTTP or certificate warnings in the browser: `:80` only redirects to HTTPS, so use `https://opencode.local`; a certificate warning means the Caddy local CA is not trusted on that client yet (see [Optional LAN front door](#optional-lan-front-door)). A 401 from the UI usually means the Caddy `basicauth`/`basic_auth` env values are missing or the wrong directive spelling for your Caddy version (2.6.2 uses `basicauth`).
 

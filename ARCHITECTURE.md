@@ -6,7 +6,7 @@ This document describes the shipped lab: what the repository contains, how confi
 
 Shipped by this repository:
 
-- Sanitized configuration template with 13 `agent{}` entries, 2 plugins (`@dv.nghiem/flowdeck`, `opencode-mem`), and 13 MCP ids (9 enabled, 4 disabled).
+- Sanitized configuration template with 13 `agent{}` entries, 2 plugins (`@dv.nghiem/flowdeck`, `opencode-mem`), and 12 MCP ids (8 enabled, 4 disabled).
 - Governance and specialist assets: `config/AGENTS.md` (the operating constitution, byte-identical to the deployed copy), 17 agent markdown files under `config/agents` (the read-only `advisor` plus 16 curated specialists), and 20 skill directories (99 files) under `config/skills`.
 - Idempotent provisioning (`bootstrap-server.sh`) and deployment (`deploy.sh`), two helper scripts under `scripts/`, three systemd units under `systemd/`, one optional Caddy example under `caddy/`, and the test suites under `tests/`.
 
@@ -33,7 +33,7 @@ systemd opencode-web.service
   +-- orchestrator (FlowDeck plugin, default_agent)
   |     +-- 13 JSON agents + 17 markdown agents (flat specialist pool)
   |     |     +-- FreeLLMAPI 127.0.0.1:3001/v1   (free-tier models)
-  |     +-- MCP subprocesses (9 enabled, 4 disabled)
+  |     +-- MCP subprocesses (8 enabled, 4 disabled)
   |
   +-- opencode.env (mode 600) loaded via EnvironmentFile=
 
@@ -100,8 +100,8 @@ The roster has three behavioral layers:
 
 MCP trust properties that shape operations:
 
-- 11 local servers are subprocesses launched by the service with exact version pins (`npx -y <pkg>@<version>`, `uvx <pkg>==<version>`). Pins make starts reproducible, but runtime resolution still downloads code on first start, so a cold cache needs network (or a pre-warmed cache), and Dependabot cannot see versions embedded in the template JSON - refresh them manually and re-deploy.
-- Two local pins are deprecated upstream and retained as accepted risk: `github_mcp` (`@modelcontextprotocol/server-github@2025.4.8`, archived; it receives the GitHub token) and `tokenOptimizer` (`token-optimizer-mcp@2.17.0`, unsupported). The documented replacement path for GitHub is the official `ghcr.io/github/github-mcp-server`.
+- 10 local servers run as subprocesses of the service. Nine launch through `npx -y <pkg>@<version>` or `uvx <pkg>==<version>` with exact version pins; `github_mcp` runs the official `github/github-mcp-server` Docker image pinned by digest. Pins make starts reproducible, but `npx`/`uvx` still resolve packages at first start, so a cold cache needs network (or a pre-warmed cache), and Dependabot cannot see versions or digests embedded in the template JSON - refresh them manually and re-deploy.
+- `github_mcp` is the official `github/github-mcp-server` image pinned by digest; `tokenOptimizer` is no longer shipped in the blueprint. Running `github_mcp` as a container adds host prerequisites: the service user needs Docker socket access (root-equivalent) or the service must run as root; the image must be pre-pulled or loaded for offline starts; and `GITHUB_PERSONAL_ACCESS_TOKEN` must exist in the runtime environment for `-e GITHUB_PERSONAL_ACCESS_TOKEN` to resolve (inherited from the MCP child environment, never in argv). A config reload does not necessarily restart the container - verify with `opencode mcp` list/status.
 - `fetch`/`time` use the Python official packages (`mcp-server-fetch`, `mcp-server-time`, both `==2026.12.18`) via `uvx` because the old npm names return 404. Bootstrap installs `uv` into the invoking user's `~/.local/bin`; the rendered web unit ships an explicit `Environment=PATH=` line, so `uvx` (and `npx`) resolve for MCP subprocesses without operator edits.
 - All MCP children and agent shells inherit the service environment, including both tokens. There is no per-server env filtering in the template, which is why the GitHub token should be a separate, fine-grained, read-only PAT and the operator `gh` token must stay out of `opencode.env`.
 - `grep_app`, `websearch`, `magic`, and `fetch` are disabled in the template, and the first three are additionally blocked at runtime by the unit. If enabled, the remote two feed untrusted third-party text to a `bash: allow`, `edit: allow` agent: an indirect prompt-injection surface, not a neutral search tool.
@@ -177,7 +177,8 @@ The dominant control remains `SERVICE_USER`. Hardening flags do not contain a ro
 | HTTP 429 or provider error | Requests throttle or fail | Stop and report; no retry loop, no model rotation to dodge the limit |
 | `uvx`/`npx` missing or not on service `PATH` | `fetch`/`time` and npx-based MCPs fail to start | The rendered web unit ships an explicit `Environment=PATH=` line; bootstrap installs `uv` for the invoking user. Keep the shipped unit, or add the paths yourself if you run the service another way |
 | Old npm fetch/time configs | npm 404 on connect | Template pins Python official packages via `uvx ...==2026.12.18` |
-| Offline first start | `npx`/`uvx` pins cannot resolve; plugin install warns and continues | Pre-warm caches or deploy with network; check `opencode debug agents` for the plugin-provided `orchestrator` |
+| Offline first start | `npx`/`uvx` pins cannot resolve or the `github_mcp` image is not loaded; plugin install warns and continues | Pre-warm caches or pre-pull the pinned image, or deploy with network; check `opencode debug agents` for the plugin-provided `orchestrator` |
+| Docker socket inaccessible to the service user | `github_mcp` container fails to start | Grant socket access (root-equivalent) or run the service as root; pre-load the image; verify with `opencode mcp` list/status |
 | `default_agent` unresolved | Default sessions have no orchestrator | Re-run deploy plugin installation (`PLUGIN_INSTALL=1`) with network; `orchestrator` is plugin-provided (FlowDeck), not one of the 13 JSON agents |
 | Wrong `WORKSPACE_ROOT` render | sqlite/filesystem MCPs point at the wrong tree (`@WORKSPACE_ROOT@/dev.db`) | Re-deploy with the intended `WORKSPACE_ROOT`; sentinel rendering is validated and placeholder-free |
 | Working directory missing | Web service start can fail when changing into `WorkingDirectory` | Create `WORKSPACE_ROOT` before starting; `new-lab-project` creates its parent |
@@ -189,7 +190,7 @@ The dominant control remains `SERVICE_USER`. Hardening flags do not contain a ro
 | Caddy auth env missing/wrong spelling | UI auth fails or site will not validate | Use `{$OPENCODE_BASIC_AUTH_USER}` / `{$OPENCODE_BASIC_AUTH_HASH}` from a 600 env file; `basicauth` on 2.6.2, `basic_auth` on newer Caddy |
 | Browser certificate warning | Caddy local CA not trusted on that client | Trust the local root CA on the client; use `https://opencode.local`, never plain HTTP for the UI |
 
-Maintenance notes: `autoupdate` is `notify` in the template, so binary upgrades are deliberate; after upgrading OpenCode, re-run `deploy.sh` so the serve-flag probe re-evaluates. MCP pins inside `config/opencode.template.json` are invisible to Dependabot and must be refreshed manually. Copied skills may trip naive secret scanners with their own detection patterns; judge hits in `config/skills` by whether a value is a live credential, not by pattern alone. The shipped `.gitignore` excludes env files, keys, archives and sidecars, databases, `*.bak.*` backups, `service.json`, and build output.
+Maintenance notes: `autoupdate` is `notify` in the template, so binary upgrades are deliberate; after upgrading OpenCode, re-run `deploy.sh` so the serve-flag probe re-evaluates. MCP pins (npx/uvx versions and the `github_mcp` image digest) inside `config/opencode.template.json` are invisible to Dependabot and must be refreshed manually. Copied skills may trip naive secret scanners with their own detection patterns; judge hits in `config/skills` by whether a value is a live credential, not by pattern alone. The shipped `.gitignore` excludes env files, keys, archives and sidecars, databases, `*.bak.*` backups, `service.json`, and build output.
 
 ## 11. Platforms
 
