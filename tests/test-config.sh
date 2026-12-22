@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# test-config.sh — structural, parity, secret-scan and docs asserts (task
-# A-02..A-06, A-15, A-19..A-21, A-24, A-29..A-33, A-45).
+# test-config.sh — structural, parity, secret-scan and docs asserts for the
+# solo-operator local build factory.
 #
 # Reads only: writes nothing into the repo and never touches a live config.
 # The parity section compares the repo copies against the live OpenCode home
@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -61,15 +62,21 @@ def read_text(path):
     return path.read_bytes().decode("utf-8", errors="ignore")
 
 
-# --- 1. Template structure (A-02/A-03, R-01, B-08 title routing) ----------------
+# The approved free-tier set: exactly these three model ids may be routed.
+APPROVED_MODELS = {
+    "freellmapi/deepseek-v4.1-flash",
+    "freellmapi/llama-3.3-70b-instruct",
+    "opencode/subq-savant-1.4-free",
+}
+PRIMARY_MODEL = "opencode/subq-savant-1.4-free"
+SMALL_MODEL = "freellmapi/deepseek-v4.1-flash"
+
+# --- 1. Template structure ------------------------------------------------------
 template_path = REPO / "config" / "opencode.template.json"
 cfg = json.loads(read_text(template_path))
 
-check(
-    cfg.get("model") == "freellmapi/qwen3.8-flash-next"
-    and cfg.get("small_model") == cfg.get("model"),
-    "model == small_model == freellmapi/qwen3.8-flash-next",
-)
+check(cfg.get("model") == PRIMARY_MODEL, f"model == {PRIMARY_MODEL}")
+check(cfg.get("small_model") == SMALL_MODEL, f"small_model == {SMALL_MODEL}")
 check(cfg.get("default_agent") == "orchestrator", "default_agent is orchestrator")
 check(cfg.get("$schema") == "https://opencode.ai/config.json", "$schema is https://opencode.ai/config.json")
 check(cfg.get("autoupdate") == "notify", "autoupdate is notify")
@@ -78,53 +85,37 @@ perm = cfg.get("permission") or {}
 for key in ("*", "bash", "edit", "external_directory", "doom_loop"):
     check(perm.get(key) == "allow", f"permission[{key!r}] == allow")
 
-COMPANY_AGENTS = {
-    "ceo-autopilot", "ceo-board", "cto-advisor", "venture-strategist",
-    "market-analyst", "finance-pricing", "legal-compliance", "product-designer",
-    "growth-marketer", "sales-closer", "customer-success",
-}
-ENGINEERING_AGENTS = {
-    "frontend": ("freellmapi/qwen3.8-flash-next", 0.15),
-    "mobile": ("freellmapi/qwen3.8-flash-next", 0.2),
-    "qa": ("freellmapi/qwen3.8-flash-next", 0.05),
-    "docs": ("freellmapi/qwen3.8-flash-next", 0.3),
-    "build": ("freellmapi/deepseek-v4.1-flash", 0.1),
-    "backend": ("freellmapi/deepseek-v4.1-flash", 0.1),
-    "plan": ("freellmapi/llama-3.3-70b-instruct", 0.3),
-    "architect": ("freellmapi/llama-3.3-70b-instruct", 0.1),
-    "security": ("freellmapi/llama-3.3-70b-instruct", 0.05),
-    "data": ("opencode/subq-savant-1.4-free", 0.1),
-    "infra": ("opencode/subq-savant-1.4-free", 0.1),
-    "perf": ("opencode/subq-savant-1.4-free", 0.1),
-    "devops-sre": ("opencode/subq-savant-1.4-free", 0.2),
-    "build-resolver": ("opencode/subq-savant-1.4-free", 0.05),
+# --- 2. Agent roster + model allowlist --------------------------------------------
+AGENT_ROSTER = {
+    "advisor", "build", "plan", "architect", "backend", "frontend",
+    "security", "qa", "devops-sre", "docs", "build-resolver", "data", "infra",
 }
 agents = cfg.get("agent") or {}
-check(len(agents) == 25, "agent{} has exactly 25 entries")
-check(
-    set(agents) == COMPANY_AGENTS | set(ENGINEERING_AGENTS),
-    "agent{} names match the expected 25 (11 company + 14 engineering)",
-)
-for name, (model, temp) in sorted(ENGINEERING_AGENTS.items()):
-    entry = agents.get(name) or {}
-    check(entry.get("model") == model, f"engineering agent {name} model == {model}")
-    check(entry.get("temperature") == temp, f"engineering agent {name} temperature == {temp}")
+check(len(agents) == 13, f"agent{{}} has exactly 13 entries (got {len(agents)})")
+check(set(agents) == AGENT_ROSTER, f"agent{{}} names match the expected 13-agent roster (got {sorted(agents)})")
+check("advisor" in agents, "advisor is present in agent{}")
 
 # Title routing lives in the plural V2 map; built-in must not enter agent{}.
 title_entry = (cfg.get("agents") or {}).get("title") or {}
-check(title_entry.get("model") == "opencode/subq-savant-1.4-free", "agents.title.model == opencode/subq-savant-1.4-free")
 check("title" not in agents, "title is not in agent{} (plural agents.title only)")
+check(
+    cfg.get("model") == title_entry.get("model") == PRIMARY_MODEL,
+    f"model == agents.title.model == {PRIMARY_MODEL}",
+)
 
-# Routing-scoped negative (never a whole-template grep): the provider catalog
-# legitimately keeps glm/ollama model IDs, but agent routing must not use them.
-routing_models = {name: (entry or {}).get("model") or "" for name, entry in agents.items()}
-routing_models["model"] = cfg.get("model") or ""
-routing_models["small_model"] = cfg.get("small_model") or ""
-routing_models["agents.title"] = title_entry.get("model") or ""
+# Allowlist every routing field. The provider catalog legitimately lists many
+# other model ids, so it is never asserted here.
+routing_models = {
+    "model": cfg.get("model"),
+    "small_model": cfg.get("small_model"),
+    "agents.title": title_entry.get("model"),
+}
+for agent_name, entry in agents.items():
+    routing_models[f"agent.{agent_name}"] = (entry or {}).get("model")
 for route_name, route_model in sorted(routing_models.items()):
     check(
-        not route_model.startswith("ollama/") and "glm" not in route_model,
-        f"routing {route_name} model is not ollama/ and contains no glm (got {route_model})",
+        route_model in APPROVED_MODELS,
+        f"routing {route_name} model is in the approved free-tier set (got {route_model!r})",
     )
 
 check(
@@ -132,11 +123,13 @@ check(
     "plugin list is exactly the 2 expected plugins",
 )
 
+# --- 3. MCP servers ----------------------------------------------------------------
 EXPECTED_MCP = {
     "playwright", "sqlite", "github_mcp", "fetch", "filesystem", "time",
     "memory", "magic", "sequentialThinking", "tokenOptimizer", "context7",
     "grep_app", "websearch",
 }
+DISABLED_MCP = {"fetch", "magic", "grep_app", "websearch"}
 mcp = cfg.get("mcp") or {}
 check(set(mcp) == EXPECTED_MCP, "mcp ids are exactly the expected 13")
 check(len(mcp) == 13, "mcp has exactly 13 entries")
@@ -144,7 +137,11 @@ check(len(mcp) == 13, "mcp has exactly 13 entries")
 PIN_RE = re.compile(r"@[0-9]+\.[0-9]+\.[0-9]+|==[0-9]+\.[0-9]+\.[0-9]+")
 for mcp_id in sorted(mcp):
     entry = mcp[mcp_id] or {}
-    check(entry.get("enabled") is True, f"mcp {mcp_id} enabled")
+    want_enabled = mcp_id not in DISABLED_MCP
+    check(
+        entry.get("enabled") is want_enabled,
+        f"mcp {mcp_id} enabled is {want_enabled}",
+    )
     mcp_type = entry.get("type")
     if mcp_type == "local":
         cmd = entry.get("command") or []
@@ -157,27 +154,41 @@ for mcp_id in sorted(mcp):
     else:
         check(False, f"mcp {mcp_id} type is local or remote (got {mcp_type!r})")
 
+# --- 4. Providers ---------------------------------------------------------------
 providers = cfg.get("provider") or {}
-check(set(providers) == {"freellmapi", "ollama"}, "providers are exactly freellmapi + ollama (no betelgeuse)")
-for prov_name in sorted(providers):
-    prov = providers[prov_name] or {}
-    opts = prov.get("options") or {}
-    models = prov.get("models") or {}
-    check(len(models) >= 1, f"provider {prov_name} has models")
-    all_tool = all((m or {}).get("tool_call") is True for m in models.values())
-    check(all_tool, f"provider {prov_name}: all {len(models)} models have tool_call:true")
+check(set(providers) == {"freellmapi"}, "providers are exactly {freellmapi}")
+check("ollama" not in providers, "provider has no ollama entry")
+free = providers.get("freellmapi") or {}
+models = free.get("models") or {}
+check(len(models) >= 1, "freellmapi provider has models")
+all_tool = all((m or {}).get("tool_call") is True for m in models.values())
+check(all_tool, f"freellmapi: all {len(models)} models have tool_call:true")
 
-free_opts = (providers.get("freellmapi") or {}).get("options") or {}
+free_opts = free.get("options") or {}
 check(free_opts.get("apiKey") == "{env:FREELLMAPI_API_KEY}", "freellmapi apiKey is {env:FREELLMAPI_API_KEY}")
 check(free_opts.get("baseURL") == "http://127.0.0.1:3001/v1", "freellmapi baseURL is loopback :3001")
 
-ollama = providers.get("ollama") or {}
-ollama_opts = ollama.get("options") or {}
-check("apiKey" not in ollama_opts, "ollama apiKey is absent (keyless local provider)")
-check(ollama_opts.get("baseURL") == "http://127.0.0.1:11434/v1", "ollama baseURL fixed to 127.0.0.1:11434/v1")
-ollama_model = ((ollama.get("models") or {}).get("qwen2.5-coder:7b")) or {}
-limit = ollama_model.get("limit") or {}
-check(limit.get("context") == 16384 and limit.get("output") == 4096, "ollama qwen2.5-coder:7b limits 16384/4096")
+
+# Every apiKey anywhere in the template must be an {env:...} sentinel.
+def iter_api_keys(value, path="config"):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            child = f"{path}.{key}"
+            if key == "apiKey":
+                yield child, item
+            yield from iter_api_keys(item, child)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from iter_api_keys(item, f"{path}[{index}]")
+
+
+for api_key_path, api_key_value in iter_api_keys(cfg):
+    check(
+        isinstance(api_key_value, str)
+        and api_key_value.startswith("{env:")
+        and api_key_value.endswith("}"),
+        f"apiKey at {api_key_path} is an {{env:...}} sentinel, not a literal",
+    )
 
 gh_env = ((mcp.get("github_mcp") or {}).get("environment") or {}).get("GITHUB_PERSONAL_ACCESS_TOKEN")
 check(gh_env == "{env:GITHUB_PERSONAL_ACCESS_TOKEN}", "github_mcp token env is the {env:...} sentinel")
@@ -204,7 +215,7 @@ def contains_sentinel(value):
 
 check(contains_sentinel(cfg), "template contains the @WORKSPACE_ROOT@ sentinel")
 
-# --- 2. Whole-repo scans: live workspace path + credentials (A-04/A-06/A-20) -----
+# --- 5. Whole-repo scans: live workspace path + credentials -----------------------
 DEVLAB_NEEDLE = "/root/dev" "-lab"
 SECRET_PATTERNS = [
     r"gho_[A-Za-z0-9]{20,}",
@@ -260,19 +271,37 @@ for path in iter_text_files():
 note(f"allowlisted pattern-definition hits (expected false positives): {allowlist_hits}")
 check(DEVLAB_NEEDLE not in read_text(template_path), "template has no live workspace path")
 
-# --- 3. Repo counts + parity vs live config (A-01 counts, A-05) -------------------
+# --- 6. Repo counts ------------------------------------------------------------------
 agents_dir = REPO / "config" / "agents"
 skills_dir = REPO / "config" / "skills"
-agent_files = (
-    sorted(p.name for p in agents_dir.glob("*.md") if not p.name.endswith(".template.md"))
-    if agents_dir.is_dir()
-    else []
-)
+agent_files = sorted(p.name for p in agents_dir.glob("*.md")) if agents_dir.is_dir() else []
+EXPECTED_AGENT_FILES = {
+    "advisor.md", "ai-engineer.md", "api-documenter.md", "backend-architect.md",
+    "cloud-architect.md", "code-reviewer.md", "database-architect.md",
+    "database-optimizer.md", "debugger.md", "devops-troubleshooter.md",
+    "frontend-developer.md", "kubernetes-architect.md", "penetration-tester.md",
+    "performance-engineer.md", "prompt-engineer.md", "security-auditor.md",
+    "test-automator.md",
+}
+check(len(agent_files) == 17, f"config/agents has exactly 17 agent .md files (got {len(agent_files)})")
+check(set(agent_files) == EXPECTED_AGENT_FILES, f"config/agents file set is the expected 17 (got {sorted(set(agent_files) ^ EXPECTED_AGENT_FILES)})")
 check(
-    len(agent_files) == 27,
-    f"config/agents has exactly 27 agent .md files excluding *.template.md (got {len(agent_files)})",
+    not any(name.endswith(".template.md") for name in agent_files),
+    "config/agents has no *.template.md files",
 )
-check("cto-advisor.md" in agent_files, "config/agents includes cto-advisor.md")
+RETIRED_AGENT_NAMES = [
+    "ceo-autopilot", "ceo-board", "cto-advisor", "venture-strategist",
+    "market-analyst", "finance-pricing", "legal-compliance", "product-designer",
+    "growth-marketer", "sales-closer", "customer-success",
+]
+retired_present = sorted(name for name in RETIRED_AGENT_NAMES if (agents_dir / f"{name}.md").exists())
+check(retired_present == [], f"config/agents has no retired company agents (found={retired_present})")
+retired_memory = sorted(
+    p.name for p in agents_dir.iterdir()
+    if p.name.startswith(("COMPANY_PULSE", "CTO_MEMORY"))
+) if agents_dir.is_dir() else []
+check(retired_memory == [], f"config/agents has no COMPANY_PULSE*/CTO_MEMORY* files (found={retired_memory})")
+
 skill_top = [d for d in skills_dir.iterdir() if d.is_dir()] if skills_dir.is_dir() else []
 check(len(skill_top) == 20, f"config/skills has 20 top-level dirs (got {len(skill_top)})")
 
@@ -316,128 +345,45 @@ def parse_frontmatter(text):
     return data
 
 
-cto_path = agents_dir / "cto-advisor.md"
-check(cto_path.is_file(), "config/agents/cto-advisor.md exists")
-cto_fm = (parse_frontmatter(read_text(cto_path)) if cto_path.is_file() else None) or {}
-check(cto_fm.get("mode") == "primary", "cto-advisor mode is primary")
+# --- 7. Markdown agents: frontmatter + approved model ------------------------------
+agent_fm = {}
+for name in agent_files:
+    fm = parse_frontmatter(read_text(agents_dir / name))
+    check(fm is not None, f"{name} has YAML frontmatter")
+    agent_fm[name] = fm or {}
+    md_model = agent_fm[name].get("model")
+    check(md_model in APPROVED_MODELS, f"{name} frontmatter model is in the approved set (got {md_model!r})")
+
+# --- 8. Advisor: read-only primary role ---------------------------------------------
+advisor_fm = agent_fm.get("advisor.md") or {}
+ADVISOR_READ_ONLY_PERMS = {"read", "glob", "grep", "list", "memory"}
+check(advisor_fm.get("mode") == "primary", "advisor frontmatter mode is primary")
+advisor_perm = advisor_fm.get("permission") or {}
+check(advisor_perm.get("*") == "deny", 'advisor permission["*"] is deny')
+advisor_non_star = {k: v for k, v in advisor_perm.items() if k != "*"}
 check(
-    cto_fm.get("model") == "opencode/subq-savant-1.4-free",
-    "cto-advisor model is opencode/subq-savant-1.4-free",
+    advisor_non_star == {name: "allow" for name in ADVISOR_READ_ONLY_PERMS},
+    f"advisor permission map is exactly the read-only set as allow (got {advisor_non_star})",
 )
-check(cto_fm.get("temperature") == 0.25, "cto-advisor temperature is 0.25")
-cto_tools = cto_fm.get("tools") or {}
 for tool_name in ("write", "edit", "bash", "task"):
-    check(cto_tools.get(tool_name) is False, f"cto-advisor tools.{tool_name} is false")
-check(cto_tools.get("read") is True, "cto-advisor tools.read is true")
-cto_perm = cto_fm.get("permission") or {}
-check(cto_perm.get("*") == "deny", 'cto-advisor permission["*"] is deny')
-CTO_READ_ONLY_PERMS = {
-    "read", "glob", "grep", "list", "webfetch", "websearch", "memory", "sequentialThinking",
-}
-cto_non_star = {k: v for k, v in cto_perm.items() if k != "*"}
-check(
-    set(cto_non_star) == CTO_READ_ONLY_PERMS,
-    f"cto-advisor permission keys are exactly the read-only set (got {sorted(cto_non_star)})",
-)
-check(all(v == "allow" for v in cto_non_star.values()), "cto-advisor all non-* permissions are allow")
+    check(tool_name not in advisor_perm, f"advisor permission has no {tool_name} entry")
+advisor_tools = advisor_fm.get("tools") or {}
+for tool_name in ("write", "edit", "bash", "task"):
+    check(advisor_tools.get(tool_name) is False, f"advisor tools.{tool_name} is false")
+for tool_name in ("read", "glob", "grep", "list", "memory"):
+    check(advisor_tools.get(tool_name) is True, f"advisor tools.{tool_name} is true")
 
-pulse_path = agents_dir / "COMPANY_PULSE.template.md"
-check(pulse_path.is_file(), "config/agents/COMPANY_PULSE.template.md exists")
-pulse_text = read_text(pulse_path) if pulse_path.is_file() else ""
-check(not pulse_text.startswith("---"), "COMPANY_PULSE template has no frontmatter block")
-pulse_fm_lines = [line for line in pulse_text.splitlines() if re.match(r"^(mode|model):", line)]
-check(pulse_fm_lines == [], f"COMPANY_PULSE template has no mode:/model: lines (got {pulse_fm_lines})")
-check("/root" not in pulse_text, "COMPANY_PULSE template has no /root path")
-check(
-    re.search(r"(?<![\w/])/[\w.-]", pulse_text) is None,
-    "COMPANY_PULSE template has no absolute path",
-)
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-check(EMAIL_RE.search(pulse_text) is None, "COMPANY_PULSE template has no email address")
-pulse_token_hits = [p.pattern for p in SECRET_RES if p.search(pulse_text)]
-check(pulse_token_hits == [], f"COMPANY_PULSE template has no token patterns (got {pulse_token_hits})")
-ALLOWED_PULSE_PLACEHOLDERS = {
-    "FOUNDER_NAME", "ORG_NAME", "GITHUB_ORG", "OPENCODE_HOME",
-    "WORKSPACE_ROOT", "PROJECT_NAME", "SERVER_HOST",
-}
-pulse_placeholders = re.findall(r"\{\{(.*?)\}\}", pulse_text)
-pulse_unknown = sorted(set(pulse_placeholders) - ALLOWED_PULSE_PLACEHOLDERS)
-check(
-    pulse_unknown == [],
-    f"COMPANY_PULSE template placeholders come from the allowed 7-name set (unknown={pulse_unknown})",
-)
-
-# Privacy cross-check: read the operator's private live pulse (when present),
-# extract distinctive tokens at runtime and assert none leaked into the public
-# seed template. Private values are never printed or written into the repo.
-GENERIC_PULSE_TOKENS = {
-    "opencode", "github", "localhost", "127.0.0.1", "0.0.0.0", "main", "master",
-    "http", "https", "json", "sqlite", "postgres", "postgresql", "systemd", "docker",
-}
-LIVE_PULSE = Path("/root/.config/opencode/agents/COMPANY_PULSE.md")
-
-
-def distinctive_pulse_tokens(pulse):
-    tokens = set()
-    tokens.update(EMAIL_RE.findall(pulse))
-    tokens.update(re.findall(r"(?<![\w/])/(?:[\w.-]+/)*[\w.-]+", pulse))
-    tokens.update(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", pulse))
-    for span in re.findall(r"`([^`\n]+)`", pulse):
-        span = span.strip()
-        if len(span) >= 3 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]*", span):
-            tokens.add(span)
-    identity_labels = {
-        "founder", "organization", "github", "opencode home", "workspace root", "server",
-    }
-    for label, value in re.findall(r"\*\*([^*:\n]+):\*\*\s*([^|\n]+)", pulse):
-        if label.strip().lower() not in identity_labels:
-            continue
-        value = re.sub(r"\([^)]*\)", "", value)
-        tokens.update(re.findall(r"[A-Za-z][A-Za-z0-9._-]{2,}", value))
-    return {token for token in tokens if token.lower() not in GENERIC_PULSE_TOKENS}
-
-
-if LIVE_PULSE.is_file():
-    live_pulse_tokens = distinctive_pulse_tokens(read_text(LIVE_PULSE))
-    if live_pulse_tokens:
-        leaked = sorted(token for token in live_pulse_tokens if token in pulse_text)
-        check(
-            leaked == [],
-            "privacy: no distinctive live COMPANY_PULSE token appears in the public "
-            f"template (checked {len(live_pulse_tokens)} tokens, leaked {len(leaked)})",
-        )
-    else:
-        note("SKIP privacy cross-check: no distinctive tokens extracted from the live pulse")
-else:
-    note("SKIP privacy cross-check: live agents/COMPANY_PULSE.md not present")
-
-# ---- Company-agent consistency: agent{} JSON vs markdown frontmatter -----------
-for company_name in sorted(COMPANY_AGENTS):
-    company_md = agents_dir / f"{company_name}.md"
-    check(company_md.is_file(), f"company agent markdown exists: {company_name}.md")
-    if not company_md.is_file():
-        continue
-    company_fm = parse_frontmatter(read_text(company_md)) or {}
-    company_entry = agents.get(company_name) or {}
-    for field in ("mode", "model"):
-        check(
-            company_entry.get(field) == company_fm.get(field),
-            f"consistency {company_name}: {field} agent{{}}={company_entry.get(field)!r} "
-            f"frontmatter={company_fm.get(field)!r}",
-        )
-    if "temperature" in company_fm:
-        check(
-            company_entry.get("temperature") == company_fm.get("temperature"),
-            f"consistency {company_name}: temperature agent{{}}={company_entry.get('temperature')!r} "
-            f"frontmatter={company_fm.get('temperature')!r}",
-        )
-    json_permissions = company_entry.get("permission") or {}
-    fm_permissions = company_fm.get("permission") or {}
+# Advisor JSON entry and markdown frontmatter must not drift.
+advisor_json = agents.get("advisor") or {}
+for field in ("mode", "model", "temperature"):
     check(
-        json_permissions == fm_permissions,
-        f"consistency {company_name}: permission map agent{{}}={json_permissions!r} "
-        f"frontmatter={fm_permissions!r}",
+        advisor_json.get(field) == advisor_fm.get(field),
+        f"consistency advisor: {field} agent{{}}={advisor_json.get(field)!r} frontmatter={advisor_fm.get(field)!r}",
     )
+check(
+    advisor_json.get("permission") == advisor_perm,
+    f"consistency advisor: permission map agent{{}}={advisor_json.get('permission')!r} frontmatter={advisor_perm!r}",
+)
 
 
 def regular_file_count(root):
@@ -473,55 +419,50 @@ def tree_map(root):
     return result
 
 
+# --- 9. Parity vs live OpenCode home ------------------------------------------------
 LIVE = Path("/root/.config/opencode")
 if LIVE.is_dir():
-    live_agents = LIVE / "AGENTS.md"
-    repo_agents = REPO / "config" / "AGENTS.md"
-    same = (
-        live_agents.is_file()
-        and repo_agents.is_file()
-        and hashlib.sha256(repo_agents.read_bytes()).digest()
-        == hashlib.sha256(live_agents.read_bytes()).digest()
+    repo_constitution = REPO / "config" / "AGENTS.md"
+    live_constitution = LIVE / "AGENTS.md"
+    check(
+        repo_constitution.is_file()
+        and live_constitution.is_file()
+        and repo_constitution.read_bytes() == live_constitution.read_bytes(),
+        "parity: config/AGENTS.md is byte-identical to live AGENTS.md (cmp)",
     )
-    check(same, "parity: config/AGENTS.md hash equals live AGENTS.md")
-    # Seed templates are repo-only; the operator's filled memory file and the
-    # private company pulse are live-only. Each side is filtered by its own set
-    # (never blindly on both sides).
-    AGENTS_REPO_ONLY = {"COMPANY_PULSE.template.md"}
-    AGENTS_LIVE_ONLY = {"COMPANY_PULSE.md"}
-    for label, repo_sub, live_sub in (
-        ("agents", REPO / "config" / "agents", LIVE / "agents"),
-        ("skills", REPO / "config" / "skills", LIVE / "skills"),
-    ):
-        if live_sub.is_dir():
-            repo_map = tree_map(repo_sub)
-            live_map = tree_map(live_sub)
-            if label == "agents":
-                check(
-                    "COMPANY_PULSE.template.md" not in live_map,
-                    "parity: live agents has no COMPANY_PULSE.template.md (repo-only seed)",
-                )
-                check(
-                    "COMPANY_PULSE.md" not in repo_map,
-                    "parity: repo agents has no COMPANY_PULSE.md (gitignored, live-only)",
-                )
-                for rel in AGENTS_REPO_ONLY:
-                    repo_map.pop(rel, None)
-                for rel in AGENTS_LIVE_ONLY:
-                    live_map.pop(rel, None)
-            if repo_map == live_map:
-                check(True, f"parity: config/{label} tree hashes equal live ({len(repo_map)} entries)")
-            else:
-                only_repo = sorted(set(repo_map) - set(live_map))[:5]
-                only_live = sorted(set(live_map) - set(repo_map))[:5]
-                differ = sorted(k for k in repo_map if k in live_map and repo_map[k] != live_map[k])[:5]
-                check(False, f"parity: config/{label} differs (repo-only={only_repo} live-only={only_live} differ={differ})")
+    live_agents_dir = LIVE / "agents"
+    if live_agents_dir.is_dir():
+        diff_run = subprocess.run(
+            ["diff", "-r", "-x", "*.bak.*", str(agents_dir), str(live_agents_dir)],
+            capture_output=True,
+            text=True,
+        )
+        detail = ""
+        if diff_run.returncode != 0:
+            detail = f" (diff rc={diff_run.returncode}: {(diff_run.stdout + diff_run.stderr).strip()[:300]})"
+        check(
+            diff_run.returncode == 0,
+            "parity: config/agents equals live agents (diff -r -x '*.bak.*')" + detail,
+        )
+    else:
+        note(f"SKIP parity for agents: live directory {live_agents_dir} not present")
+    live_skills_dir = LIVE / "skills"
+    if live_skills_dir.is_dir():
+        repo_map = tree_map(skills_dir)
+        live_map = tree_map(live_skills_dir)
+        if repo_map == live_map:
+            check(True, f"parity: config/skills tree hashes equal live ({len(repo_map)} entries)")
         else:
-            note(f"SKIP parity for {label}: live directory {live_sub} not present")
+            only_repo = sorted(set(repo_map) - set(live_map))[:5]
+            only_live = sorted(set(live_map) - set(repo_map))[:5]
+            differ = sorted(k for k in repo_map if k in live_map and repo_map[k] != live_map[k])[:5]
+            check(False, f"parity: config/skills differs (repo-only={only_repo} live-only={only_live} differ={differ})")
+    else:
+        note(f"SKIP parity for skills: live directory {live_skills_dir} not present")
 else:
     note("SKIP parity vs live /root/.config/opencode: live directory not present")
 
-# --- 4. Docs: LICENSE, English-only, verbatim security lines, paths (A-15/A-45) --
+# --- 10. Docs: LICENSE, English-only, factory narrative, path refs ------------------
 license_text = read_text(REPO / "LICENSE") if (REPO / "LICENSE").is_file() else ""
 check("MIT License" in license_text, "LICENSE is MIT")
 check("Copyright (c) 2026 vexel-dz" in license_text, "LICENSE copyright 2026 vexel-dz")
@@ -532,8 +473,6 @@ check(readme_path.is_file() and readme_path.stat().st_size > 0, "README.md exist
 check(arch_path.is_file() and arch_path.stat().st_size > 0, "ARCHITECTURE.md exists and is non-empty")
 readme = read_text(readme_path) if readme_path.is_file() else ""
 arch = read_text(arch_path) if arch_path.is_file() else ""
-readme_flat = " ".join(readme.split())
-arch_flat = " ".join(arch.split())
 
 
 def has_non_english(text):
@@ -546,30 +485,25 @@ def has_non_english(text):
 
 check(not has_non_english(readme), "README.md has no Arabic/CJK ranges (English-only heuristic)")
 check(not has_non_english(arch), "ARCHITECTURE.md has no Arabic/CJK ranges (English-only heuristic)")
-check("CTO_MEMORY" not in readme, "README.md has no CTO_MEMORY references")
-check("CTO_MEMORY" not in arch, "ARCHITECTURE.md has no CTO_MEMORY references")
-DEPARTMENT_RE = re.compile(r"6-department|six departments", re.IGNORECASE)
-check(DEPARTMENT_RE.search(readme) is not None, "README.md describes the 6-department company")
-check(DEPARTMENT_RE.search(arch) is not None, "ARCHITECTURE.md describes the 6-department company")
 
-check(
-    "grants full autonomy and disables OpenCode's built-in `*.env` read prompt" in readme_flat,
-    "README verbatim (a): env read prompt disabled by permission allow",
-)
-check(
-    "grants full autonomy AND disables the built-in `*.env` read prompt" in arch_flat,
-    "ARCHITECTURE verbatim: env read prompt disabled by permission allow",
-)
-check("Rotate both plaintext-found credentials" in readme_flat, "README verbatim (b): rotate both credentials")
-check(
-    "must be rotated and treated as compromised" in readme_flat,
-    "README verbatim (b): rotated and treated as compromised",
-)
-check("4096 must never be exposed publicly" in readme_flat, "README verbatim (c): 4096 never public")
-check(
-    "does NOT inline `FREELLMAPI_API_KEY`" in readme_flat,
-    "README verbatim (d): shipped unit does not inline the gateway key",
-)
+GATES_RE = re.compile(r"four[^\n]{0,80}gates?", re.IGNORECASE)
+check(GATES_RE.search(readme) is not None, "README.md describes the four mandatory human gates")
+check(GATES_RE.search(arch) is not None, "ARCHITECTURE.md describes the four mandatory human gates")
+for doc_name, doc_text in (("README.md", readme), ("ARCHITECTURE.md", arch)):
+    check("$0" in doc_text, f"{doc_name} states the $0 token/build discipline")
+    check("127.0.0.1" in doc_text, f"{doc_name} binds the control plane to 127.0.0.1")
+
+# Retired 6-department company model: docs must not mention it again.
+RETIRED_COMPANY_TERMS = [
+    "COMPANY_PULSE", "CTO_MEMORY", "cto-advisor", "6-department", "six departments",
+    "ceo-autopilot", "ceo-board", "venture-strategist", "market-analyst",
+    "finance-pricing", "legal-compliance", "product-designer", "growth-marketer",
+    "sales-closer", "customer-success",
+]
+for doc_name, doc_text in (("README.md", readme), ("ARCHITECTURE.md", arch)):
+    lowered = doc_text.lower()
+    found = sorted(term for term in RETIRED_COMPANY_TERMS if term.lower() in lowered)
+    check(found == [], f"{doc_name} has no retired company terms (found={found})")
 
 REF_RE = re.compile(r"`((?:config|scripts|systemd|caddy|tests)/[^`\s]+)`")
 for doc_name, doc_text in (("README.md", readme), ("ARCHITECTURE.md", arch)):
@@ -577,16 +511,30 @@ for doc_name, doc_text in (("README.md", readme), ("ARCHITECTURE.md", arch)):
     for ref in refs:
         check((REPO / ref).exists(), f"{doc_name} referenced path exists: {ref}")
 
-# --- 5. Shipped unit template (A-29/A-30) ------------------------------------------
+# --- 11. Shipped unit template ------------------------------------------------------
 unit_path = REPO / "systemd" / "opencode-web.service"
 check(unit_path.is_file(), "systemd/opencode-web.service exists")
 unit = read_text(unit_path) if unit_path.is_file() else ""
 unit_lines = unit.splitlines()
+deploy_text = read_text(REPO / "deploy.sh") if (REPO / "deploy.sh").is_file() else ""
 check("--auto" not in unit, "unit template contains no --auto flag")
 check("--cors" not in unit, "unit template contains no --cors flag")
 check(
+    re.search(r"SERVICE_HOSTNAME:-127\.0\.0\.1", deploy_text) is not None,
+    "deploy.sh default SERVICE_HOSTNAME is 127.0.0.1",
+)
+check(
+    "--hostname 127.0.0.1" in unit
+    or ("--hostname @HOSTNAME@" in unit and re.search(r"SERVICE_HOSTNAME:-127\.0\.0\.1", deploy_text) is not None),
+    "unit template binds loopback (--hostname 127.0.0.1, or @HOSTNAME@ with the 127.0.0.1 default)",
+)
+check(
     any(line.startswith("EnvironmentFile=@OPENCODE_HOME@/opencode.env") for line in unit_lines),
     "unit template has absolute-placeholder EnvironmentFile=@OPENCODE_HOME@/opencode.env",
+)
+check(
+    any(line == "Environment=FLOWDECK_DISABLE_MCP=websearch,grep_app,magic" for line in unit_lines),
+    "unit template disables MCPs websearch,grep_app,magic",
 )
 check(
     any(line.startswith("Environment=PATH=@SERVICE_PATH@") for line in unit_lines),
@@ -618,13 +566,8 @@ check("serve" in exec_line, "unit ExecStart runs serve")
 check("--port @PORT@" in exec_line, "unit ExecStart uses @PORT@ placeholder")
 check("--hostname @HOSTNAME@" in exec_line, "unit ExecStart uses @HOSTNAME@ placeholder (loopback by default)")
 check("@AUTO_FLAG@" in exec_line, "unit ExecStart carries the probed @AUTO_FLAG@ placeholder")
-deploy_text = read_text(REPO / "deploy.sh") if (REPO / "deploy.sh").is_file() else ""
-check(
-    re.search(r"SERVICE_HOSTNAME:-127\.0\.0\.1", deploy_text) is not None,
-    "deploy.sh default SERVICE_HOSTNAME is 127.0.0.1 (rendered unit binds loopback)",
-)
 
-# --- 6. No shell tracing anywhere in shipped/test scripts (A-24) -------------------
+# --- 12. No shell tracing anywhere in shipped/test scripts --------------------------
 TRACE_RE = re.compile(r"^[ \t]*set[ \t]+-[A-Za-z]*x", re.MULTILINE)
 trace_targets = [
     REPO / "deploy.sh", REPO / "bootstrap-server.sh",

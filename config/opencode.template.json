@@ -1,7 +1,7 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "freellmapi/qwen3.8-flash-next",
-  "small_model": "freellmapi/qwen3.8-flash-next",
+  "model": "opencode/subq-savant-1.4-free",
+  "small_model": "freellmapi/deepseek-v4.1-flash",
   "autoupdate": "notify",
   "share": "disabled",
   "permission": {
@@ -2853,27 +2853,6 @@
           }
         }
       }
-    },
-    "ollama": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "Local Ollama (6GB VRAM Offline Floor)",
-      "options": {
-        "baseURL": "http://127.0.0.1:11434/v1"
-      },
-      "models": {
-        "qwen2.5-coder:7b": {
-          "name": "Qwen 2.5 Coder 7B (4-bit Local)",
-          "limit": {
-            "context": 16384,
-            "output": 4096
-          },
-          "tool_call": true,
-          "tools": true,
-          "capabilities": {
-            "tools": true
-          }
-        }
-      }
     }
   },
   "mcp": {
@@ -2916,7 +2895,7 @@
         "uvx",
         "mcp-server-fetch==2026.12.18"
       ],
-      "enabled": true
+      "enabled": false
     },
     "filesystem": {
       "type": "local",
@@ -2952,7 +2931,7 @@
         "-y",
         "@magicuidesign/mcp@2.1.2"
       ],
-      "enabled": true
+      "enabled": false
     },
     "sequentialThinking": {
       "type": "local",
@@ -2984,43 +2963,17 @@
     "grep_app": {
       "type": "remote",
       "url": "https://mcp.grep.app",
-      "enabled": true
+      "enabled": false
     },
     "websearch": {
       "type": "remote",
       "url": "https://mcp.exa.ai/mcp",
-      "enabled": true
+      "enabled": false
     }
   },
   "agent": {
-    "ceo-autopilot": {
-      "description": "Autonomous CEO — turns any idea into a full product across all 6 company departments",
-      "mode": "primary",
-      "model": "opencode/subq-savant-1.4-free",
-      "temperature": 0.25,
-      "permission": {
-        "*": "allow"
-      }
-    },
-    "ceo-board": {
-      "description": "Executive Board Advisor — 360° business, pricing, legal & Master Prompt strategy (read-only)",
-      "mode": "primary",
-      "model": "opencode/subq-savant-1.4-free",
-      "temperature": 0.3,
-      "permission": {
-        "*": "deny",
-        "read": "allow",
-        "glob": "allow",
-        "grep": "allow",
-        "list": "allow",
-        "webfetch": "allow",
-        "websearch": "allow",
-        "memory": "allow",
-        "sequentialThinking": "allow"
-      }
-    },
-    "cto-advisor": {
-      "description": "CTO & Solutions Architect — technical specs & Master Prompts (read-only)",
+    "advisor": {
+      "description": "Practical Spec & Prompt Advisor (Read-Only, $0 free tier)",
       "mode": "primary",
       "model": "opencode/subq-savant-1.4-free",
       "temperature": 0.25,
@@ -3030,27 +2983,7 @@
         "glob": "allow",
         "grep": "allow",
         "list": "allow",
-        "webfetch": "allow",
-        "websearch": "allow",
-        "memory": "allow",
-        "sequentialThinking": "allow"
-      }
-    },
-    "venture-strategist": {
-      "description": "Venture & Revenue Strategist — profitable industry ideas & pricing models (read-only)",
-      "mode": "primary",
-      "model": "opencode/subq-savant-1.4-free",
-      "temperature": 0.35,
-      "permission": {
-        "*": "deny",
-        "read": "allow",
-        "glob": "allow",
-        "grep": "allow",
-        "list": "allow",
-        "webfetch": "allow",
-        "websearch": "allow",
-        "memory": "allow",
-        "sequentialThinking": "allow"
+        "memory": "allow"
       }
     },
     "build": {
@@ -3065,71 +2998,53 @@
       "model": "freellmapi/llama-3.3-70b-instruct",
       "temperature": 0.3
     },
-    "market-analyst": {
-      "description": "Market & competitor intelligence analyst",
-      "mode": "subagent",
-      "model": "opencode/subq-savant-1.4-free",
-      "temperature": 0.3
-    },
-    "finance-pricing": {
-      "description": "Pricing tiers, unit economics & ROI architect",
-      "mode": "subagent",
-      "model": "opencode/subq-savant-1.4-free",
-      "temperature": 0.25
-    },
-    "legal-compliance": {
-      "description": "Bilingual Arabic/French EULA & privacy counsel",
-      "mode": "subagent",
-      "model": "opencode/subq-savant-1.4-free",
-      "temperature": 0.2
-    },
-    "product-designer": {
-      "description": "Apple-inspired UI/UX & Vexel Soft brand designer",
-      "mode": "subagent",
-      "model": "freellmapi/deepseek-v4.1-flash",
-      "temperature": 0.25
-    },
-    "growth-marketer": {
-      "description": "Generates sales landing pages & launch campaigns",
-      "mode": "subagent",
-      "model": "opencode/subq-savant-1.4-free",
-      "temperature": 0.35
-    },
-    "sales-closer": {
-      "description": "Generates formal Devis proposals & WhatsApp sales playbooks",
-      "mode": "subagent",
-      "model": "opencode/subq-savant-1.4-free",
-      "temperature": 0.3
-    },
-    "customer-success": {
-      "description": "Creates bilingual user manuals & onboarding guides",
-      "mode": "subagent",
-      "model": "opencode/subq-savant-1.4-free",
-      "temperature": 0.25
-    },
     "architect": {
       "description": "System Design, Domain Modeling, ADRs & API Contracts",
       "mode": "subagent",
       "model": "freellmapi/llama-3.3-70b-instruct",
       "temperature": 0.1
     },
-    "frontend": {
-      "description": "Layer 1: Web UI/UX (React/Next.js/Tailwind/Wasm) + Playwright",
-      "mode": "subagent",
-      "model": "freellmapi/qwen3.8-flash-next",
-      "temperature": 0.15
-    },
-    "mobile": {
-      "description": "Layer 2: Android Kotlin, Swift, Flutter, Tauri & Offline Sync",
-      "mode": "subagent",
-      "model": "freellmapi/qwen3.8-flash-next",
-      "temperature": 0.2
-    },
     "backend": {
       "description": "Layer 3: Rust, Python, Node, Go, REST/GraphQL/gRPC/WS",
       "mode": "subagent",
       "model": "freellmapi/deepseek-v4.1-flash",
       "temperature": 0.1
+    },
+    "frontend": {
+      "description": "Layer 1: Web UI/UX (React/Next.js/Tailwind/Wasm) + Playwright",
+      "mode": "subagent",
+      "model": "freellmapi/deepseek-v4.1-flash",
+      "temperature": 0.15
+    },
+    "security": {
+      "model": "freellmapi/llama-3.3-70b-instruct",
+      "temperature": 0.05,
+      "description": "AppSec Auditor: OWASP Top 10, auth/JWT hardening, SQLi/XSS, secrets & container security",
+      "mode": "subagent"
+    },
+    "qa": {
+      "description": "Layer 8: DevSecOps, SQLCipher, Playwright E2E, Bug Diagnosis & Review",
+      "mode": "subagent",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.05
+    },
+    "devops-sre": {
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.2,
+      "description": "SRE & Operations: Caddy HTTPS reverse proxy, systemd units, healthchecks, backups & logs",
+      "mode": "subagent"
+    },
+    "docs": {
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.3,
+      "description": "Technical Writer: OpenAPI/Swagger specs, architecture diagrams, runbooks & READMEs",
+      "mode": "subagent"
+    },
+    "build-resolver": {
+      "description": "Fast Local Lint, Typecheck & Compiler Fixer",
+      "mode": "subagent",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.05
     },
     "data": {
       "description": "Layer 4 & 5: PostgreSQL, SQLite, Redis, MinIO, pgvector & RAG",
@@ -3142,42 +3057,6 @@
       "mode": "subagent",
       "model": "opencode/subq-savant-1.4-free",
       "temperature": 0.1
-    },
-    "qa": {
-      "description": "Layer 8: DevSecOps, SQLCipher, Playwright E2E, Bug Diagnosis & Review",
-      "mode": "subagent",
-      "model": "freellmapi/qwen3.8-flash-next",
-      "temperature": 0.05
-    },
-    "build-resolver": {
-      "description": "Fast Local Lint, Typecheck & Compiler Fixer",
-      "mode": "subagent",
-      "model": "opencode/subq-savant-1.4-free",
-      "temperature": 0.05
-    },
-    "security": {
-      "model": "freellmapi/llama-3.3-70b-instruct",
-      "temperature": 0.05,
-      "description": "AppSec Auditor: OWASP Top 10, auth/JWT hardening, SQLi/XSS, secrets & container security",
-      "mode": "subagent"
-    },
-    "perf": {
-      "model": "opencode/subq-savant-1.4-free",
-      "temperature": 0.1,
-      "description": "Performance & Optimization: SQL query plans, N+1 fixes, caching, bundle size & load profiling",
-      "mode": "subagent"
-    },
-    "docs": {
-      "model": "freellmapi/qwen3.8-flash-next",
-      "temperature": 0.3,
-      "description": "Technical Writer: OpenAPI/Swagger specs, architecture diagrams, runbooks & READMEs",
-      "mode": "subagent"
-    },
-    "devops-sre": {
-      "model": "opencode/subq-savant-1.4-free",
-      "temperature": 0.2,
-      "description": "SRE & Operations: Caddy HTTPS reverse proxy, systemd units, healthchecks, backups & logs",
-      "mode": "subagent"
     }
   },
   "agents": {
