@@ -77,6 +77,9 @@ printf 'ok - initial TEST_ROOT deploy exits 0\n'
 [[ -f "$JSON1" ]] || fail_now "rendered opencode.json missing after deploy"
 [[ -f "$ENV1" ]] || fail_now "opencode.env missing after deploy"
 [[ -f "$UNIT1" ]] || fail_now "rendered opencode-web.service missing after deploy"
+check "deployed agents include cto-advisor.md" test -f "$OC1/agents/cto-advisor.md"
+check_absent "deployed agents exclude COMPANY_PULSE.template.md" test -e "$OC1/agents/COMPANY_PULSE.template.md"
+check_absent "fresh root has no COMPANY_PULSE.md" test -e "$OC1/agents/COMPANY_PULSE.md"
 
 check "rendered opencode.json parses as JSON" \
   python3 -m json.tool "$JSON1"
@@ -160,6 +163,29 @@ else
   check "second run opencode.json byte-identical" cmp -s "$TMP/first.json" "$JSON1"
   ENV_HASH2="$(sha256sum -- "$ENV1" | awk '{print $1}')"
   check "second run opencode.env hash identical" test "$ENV_HASH2" = "$ENV_HASH1"
+fi
+
+# --- Live COMPANY_PULSE.md is preserved (private live file must survive deploy) ------
+PULSE_FILE="$OC1/agents/COMPANY_PULSE.md"
+cat >"$PULSE_FILE" <<'EOS'
+# Company Pulse (fake fixture, not real private data)
+
+- Founder: Fixture Founder
+- Organization: Fixture Org
+- Workspace root: /fixture/workspace-root
+EOS
+chmod 600 "$PULSE_FILE"
+PULSE_HASH_BEFORE="$(sha256sum -- "$PULSE_FILE" | awk '{print $1}')"
+if env HOME="$HOME_T" TEST_ROOT="$ROOT1" \
+      FREELLMAPI_API_KEY="$FREE_DUMMY" GITHUB_PERSONAL_ACCESS_TOKEN="$GH_DUMMY" \
+      bash "$DEPLOY" >"$TMP/deploy-pulse.out" 2>"$TMP/deploy-pulse.err"; then
+  printf 'ok - deploy with seeded COMPANY_PULSE.md exits 0\n'
+  check "seeded COMPANY_PULSE.md is byte-identical after deploy" \
+    test "$(sha256sum -- "$PULSE_FILE" | awk '{print $1}')" = "$PULSE_HASH_BEFORE"
+  check "seeded COMPANY_PULSE.md keeps mode 600" test "$(mode_of "$PULSE_FILE")" = 600
+else
+  cat "$TMP/deploy-pulse.out" "$TMP/deploy-pulse.err" >&2
+  record_fail "deploy with seeded COMPANY_PULSE.md exits 0"
 fi
 
 # --- Redeploy with changed config writes a mode-600 .bak.*.secret ------------------

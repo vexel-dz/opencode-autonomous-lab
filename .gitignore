@@ -1,4 +1,5 @@
 node_modules/
+COMPANY_PULSE.md
 *.env
 !*.env.example
 *.key

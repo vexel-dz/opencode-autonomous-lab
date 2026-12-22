@@ -1,17 +1,17 @@
 # OpenCode Autonomous Lab
 
-A reproducible, self-hosted autonomous OpenCode lab for a single trusted
-Ubuntu/Debian server: tiered model routing through a loopback FreeLLMAPI
-gateway plus the built-in `opencode/subq-savant-1.4-free` model, 14 core
-agents plus 16 curated agent files, 13 pinned MCP servers, systemd
-deployment with zero-prompt permissions, LAN-only HTTPS access through
-Caddy, and encrypted daily
+A reproducible, self-hosted OpenCode lab for a single trusted
+Ubuntu/Debian server: a 6-department AI Venture Company built on
+OpenCode + FlowDeck, with a 25-entry JSON agent map and 27 agent markdown
+files, 13 pinned MCP servers, systemd deployment with zero-prompt
+permissions, LAN-only HTTPS access through Caddy, and encrypted daily
 disaster-recovery backups.
 
-This repository ships templates and scripts only. It contains no secret
-values, no live `opencode.json`, and no `service.json`. Secrets are supplied
-at deploy time through environment variables and are rendered only into a
-mode-0600 environment file on the target host.
+This repository ships the portable blueprint - templates, scripts, and
+sanitized configuration - not the owner's live host. It contains no
+secret values, no live `opencode.json`, and no `service.json`. Secrets
+are supplied at deploy time through environment variables and are
+rendered only into a mode-0600 environment file on the target host.
 
 > WARNING: this lab is designed for an isolated host. The shipped
 > `permission` block grants the agent full autonomy, including shell and
@@ -77,8 +77,8 @@ Caddy :443  tls internal + basicauth          :80 --> redirect only
   v
 OpenCode serve  127.0.0.1:4096  (loopback only, never exposed)
   |
-  +--> agents (built-in title, plugin orchestrator,
-  |            14 core + 16 curated)
+  +--> agents (6 departments, plugin orchestrator,
+  |            25 JSON entries + 27 markdown files)
   |      +--> FreeLLMAPI  127.0.0.1:3001/v1   (gateway models)
   |      +--> Ollama      127.0.0.1:11434/v1  (catalog only)
   |
@@ -94,48 +94,124 @@ Caddy terminates TLS with its local CA, applies basic auth, and proxies to
 
 ## Model routing
 
-Routing is still tiered by task shape, but data/operations work, build
-fixing, session titles, and the six curated data/operations specialists
-now share one built-in model: `opencode/subq-savant-1.4-free`. It is a
-built-in provider model, so no `provider{}` entry is needed for it. The
-other agents keep the FreeLLMAPI tiers: fast, cheap models handle
-high-volume and user-facing work, the code-execution model handles
-build/backend work, and the largest model handles planning and security
-reasoning at low temperature. Temperatures in the shipped template span
-0.05-0.3: 0.05 for precision work (qa, security, build-resolver), 0.1-0.2
-for execution and operations, and 0.3 for planning and writing.
+Models are assigned per agent by task shape, not by department: fast,
+cheap models handle high-volume and user-facing work, the code-execution
+model handles build/backend work, and the largest model handles planning
+and security reasoning at low temperature. Every company role runs on
+`opencode/subq-savant-1.4-free` except `product-designer`. Temperatures
+span 0.05-0.35: 0.05 for precision work (`qa`, `security`,
+`build-resolver`), 0.1-0.2 for execution and operations, and 0.25-0.35 for
+planning, writing, and the advisory board.
 
-The `provider` block keeps the FreeLLMAPI catalog (354 models) and the
-Ollama catalog as an optional offline floor; no shipped agent references
-the Ollama entry. Every model in those catalogs declares
-`tool_call: true`, `tools: true`, and `capabilities.tools: true`.
-
-| Tier | Model | Used by |
+| Tier | Model | Agents |
 |---|---|---|
-| Default / small | `freellmapi/qwen3.8-flash-next` | `model`, `small_model`, and the plugin-provided `orchestrator` default agent; core `frontend`, `mobile`, `qa`, `docs`; curated `api-documenter`, `prompt-engineer` |
-| Code execution | `freellmapi/deepseek-v4.1-flash` | core `build`, `backend`; curated `ai-engineer`, `backend-architect`, `debugger`, `frontend-developer`, `test-automator` |
-| Reasoning / security | `freellmapi/llama-3.3-70b-instruct` | core `plan`, `architect`, `security`; curated `code-reviewer`, `penetration-tester`, `security-auditor` |
-| SubQ (built-in) | `opencode/subq-savant-1.4-free` | core `data`, `infra`, `perf`, `devops-sre`, `build-resolver`; curated `cloud-architect`, `database-architect`, `database-optimizer`, `devops-troubleshooter`, `kubernetes-architect`, `performance-engineer`; hidden built-in `title` agent via the plural `agents.title` override |
-| Data / operations (retired) | `freellmapi/glm-5.3-flash` | none - retained only in the provider catalog |
-| Local floor (retired) | `ollama/qwen2.5-coder:7b` | none - retained only in the provider catalog |
+| Default / small | `freellmapi/qwen3.8-flash-next` | top-level `model` and `small_model`; `frontend`, `mobile`, `qa`, `docs`; `api-documenter`, `prompt-engineer` |
+| Code execution | `freellmapi/deepseek-v4.1-flash` | `build`, `backend`, `product-designer`; `ai-engineer`, `backend-architect`, `debugger`, `frontend-developer`, `test-automator` |
+| Reasoning / security | `freellmapi/llama-3.3-70b-instruct` | `plan`, `architect`, `security`; `code-reviewer`, `penetration-tester`, `security-auditor` |
+| SubQ (built-in) | `opencode/subq-savant-1.4-free` | `data`, `infra`, `perf`, `devops-sre`, `build-resolver`; `ceo-autopilot`, `ceo-board`, `cto-advisor`, `venture-strategist`, `market-analyst`, `finance-pricing`, `legal-compliance`, `customer-success`, `growth-marketer`, `sales-closer`; `cloud-architect`, `database-architect`, `database-optimizer`, `devops-troubleshooter`, `kubernetes-architect`, `performance-engineer`; the hidden `title` agent via the `agents.title` override |
+| Catalog only | `freellmapi/glm-5.3-flash`; `ollama/qwen2.5-coder:7b` | none - retained in the provider catalogs |
 
-Title routing detail: `small_model` stays
-`freellmapi/qwen3.8-flash-next`, and a separate top-level `agents.title`
-object overrides only the hidden built-in `title` agent to
-`opencode/subq-savant-1.4-free`. The plural `agents` key keeps the core
-`agent` map at exactly 14 entries.
+The `provider` block keeps the FreeLLMAPI catalog (354 models) and a
+one-entry Ollama catalog as an optional offline floor. Every model in
+those catalogs declares `tool_call: true`, `tools: true`, and
+`capabilities.tools: true`. The plural top-level `agents.title` object
+overrides only the hidden built-in `title` agent, so the `agent` map stays
+at exactly 25 entries.
+
+### Template vs live: three portability deltas
+
+`config/opencode.template.json` is a sanitized export of the owner's live
+configuration: the same 25 `agent{}` entries, the same two plugins
+(`@dv.nghiem/flowdeck`, `opencode-mem`), and the same 13 MCP ids. Secrets
+stay as `{env:...}` references and the workspace path stays as the
+`@WORKSPACE_ROOT@` sentinel. Three model fields are intentionally
+different so the template stays portable:
+
+| Field | Shipped template | Live host | Why |
+|---|---|---|---|
+| `model` | `freellmapi/qwen3.8-flash-next` | `opencode/subq-savant-1.4-free` | The template keeps the documented FreeLLMAPI default; the owner's host prefers the built-in SubQ model at top level. |
+| `small_model` | `freellmapi/qwen3.8-flash-next` | `freellmapi/qwen3.8-flash-next` | Small-model work stays on the fast gateway model; the values currently agree. |
+| `agents.title.model` | `opencode/subq-savant-1.4-free` | `ollama/qwen2.5-coder:7b` | Ollama is optional and absent by default, so the portable template must not depend on it for title generation. |
+
+A fresh install therefore works without Ollama, while the owner's host
+can still route titles to its local model.
 
 ## Agents
 
-### 14 core agents
+The lab runs a 6-department AI Venture Company on OpenCode + FlowDeck.
+Department membership, write scopes, and the operating protocol come from
+`config/AGENTS.md`, the Vexel Soft constitution (a byte-identical copy of
+the live file).
 
-Core agents are defined in the `agent` map of `config/opencode.template.json`
-with the model and temperature shown below:
+| Department | Agents | Write scope |
+|---|---|---|
+| Executive & Orchestration | `ceo-autopilot` (primary autonomous CEO), `orchestrator` (plugin-provided default agent) | Planning artifacts in `~/.fd-plan/`; delegates all execution |
+| Advisory Board (read-only) | `ceo-board`, `cto-advisor`, `venture-strategist` | Master Prompts only; no files, no commands |
+| Business, Finance, Legal & Customer Success | `market-analyst`, `finance-pricing`, `legal-compliance`, `customer-success` | `docs-business/` |
+| Marketing & B2B Sales | `growth-marketer`, `sales-closer` | `marketing/` |
+| Engineering, Data & Operations | `build`, `plan`, `architect`, `backend`, `frontend`, `mobile`, `data`, `infra`, `qa`, `security`, `perf`, `docs`, `devops-sre`, `build-resolver` | code directories: `backend/`, `web/`, `desktop/`, `infra/`, `tests/` |
+| Product Design | `product-designer` | UI/UX and brand assets in code directories |
+
+`orchestrator` is provided by the FlowDeck plugin and is the template's
+`default_agent`; it is not one of the 25 JSON entries. The 16 curated
+specialists are a cross-department pool routed by the orchestrator; they
+are listed under
+[Agent markdown files](#agent-markdown-files-27).
+
+### Speed-of-Light operating rules
+
+The constitution calls this the NVIDIA "Speed of Light" and
+"Pilot-in-Command" architecture: strict role separation, strict folder
+ownership, and atomic waves.
+
+- **Orchestrator = router, not worker.** It analyzes the request, drives
+  the pipeline stages, routes to specialists, and collects results. It
+  never writes project source files directly; it may write planning
+  artifacts under `~/.fd-plan/`. Every source, config, and test change is
+  delegated.
+- **Advisory board is read-only.** `ceo-board`, `cto-advisor`, and
+  `venture-strategist` set `task`, `write`, `edit`, and `bash` to false,
+  use `permission."*": "deny"` plus only read-only allows (`read`, `glob`,
+  `grep`, `list`, `webfetch`, `websearch`, `memory`,
+  `sequentialThinking`), and return copy-pasteable Master Prompts.
+  `ceo-autopilot` is the company primary with write and task tools and
+  `permission."*": "allow"`.
+- **Strict folder ownership = zero race conditions.** Business, finance,
+  legal, and customer-success output goes only to `docs-business/`;
+  marketing and sales output only to `marketing/`; engineering and design
+  output only to code directories. Each department owns its tree.
+- **Atomic waves.** Keep each subagent wave to 4-6 files and never assign
+  two subagents to the same file in one wave.
+- **Pipeline only.** Work flows through `fd-task -> fd-review ->
+  fd-execute -> fd-verify -> fd-done`. Stages are not skipped; a trivial
+  single-file change may skip review and verify with the reason recorded in
+  `STATE.md`.
+- **Category routing.** Agents are grouped as `cognition`, `execution`,
+  `verification`, `governance`, and `specialist`; the orchestrator may
+  route to a category instead of a named agent.
+
+The constitution also sets the commercial and engineering defaults for
+every product: offline-first/LAN-first data (`SQLite WAL`, integer
+minor-unit money, `UUIDv7`, `sync_outbox`, optional `0.0.0.0` LAN mode),
+offline asymmetric `Ed25519` licensing, a first-launch setup wizard that
+locks with `403` after admin creation, RBAC with `token_version` session
+revocation, zero hardcoded secrets, an Apple-inspired UI with the Vexel
+Soft brand and Arabic RTL + French localization, and GitHub Actions CI
+that is self-healed with `gh run watch` until green.
+
+### JSON agent map (25 entries)
+
+`config/opencode.template.json` defines 25 agents in its `agent` map: the
+14 engineering core agents and all 11 company roles.
 
 | Agent | Mode | Model | Temp |
 |---|---|---|---|
 | `build` | primary | `freellmapi/deepseek-v4.1-flash` | 0.1 |
 | `plan` | primary | `freellmapi/llama-3.3-70b-instruct` | 0.3 |
+| `ceo-autopilot` | primary | `opencode/subq-savant-1.4-free` | 0.25 |
+| `ceo-board` | primary | `opencode/subq-savant-1.4-free` | 0.3 |
+| `cto-advisor` | primary | `opencode/subq-savant-1.4-free` | 0.25 |
+| `venture-strategist` | primary | `opencode/subq-savant-1.4-free` | 0.35 |
 | `architect` | subagent | `freellmapi/llama-3.3-70b-instruct` | 0.1 |
 | `frontend` | subagent | `freellmapi/qwen3.8-flash-next` | 0.15 |
 | `mobile` | subagent | `freellmapi/qwen3.8-flash-next` | 0.2 |
@@ -148,14 +224,23 @@ with the model and temperature shown below:
 | `perf` | subagent | `opencode/subq-savant-1.4-free` | 0.1 |
 | `docs` | subagent | `freellmapi/qwen3.8-flash-next` | 0.3 |
 | `devops-sre` | subagent | `opencode/subq-savant-1.4-free` | 0.2 |
+| `market-analyst` | subagent | `opencode/subq-savant-1.4-free` | 0.3 |
+| `finance-pricing` | subagent | `opencode/subq-savant-1.4-free` | 0.25 |
+| `legal-compliance` | subagent | `opencode/subq-savant-1.4-free` | 0.2 |
+| `customer-success` | subagent | `opencode/subq-savant-1.4-free` | 0.25 |
+| `growth-marketer` | subagent | `opencode/subq-savant-1.4-free` | 0.35 |
+| `sales-closer` | subagent | `opencode/subq-savant-1.4-free` | 0.3 |
+| `product-designer` | subagent | `freellmapi/deepseek-v4.1-flash` | 0.25 |
 
-### 16 curated agents
+### Agent markdown files (27)
 
-Sixteen curated subagent markdown files ship in `config/agents`. Each sets
-a description, `mode: subagent`, and a model in its frontmatter; none sets
-a temperature, so the model default applies. Names and models:
+`config/agents` ships 27 agent markdown files, byte-identical to the live
+host: the 11 company roles and 16 curated specialists. The live-only
+`COMPANY_PULSE.md` is excluded. The 11 company roles are represented in
+both the markdown frontmatter and the JSON map above; the 16 curated
+specialists are markdown-only:
 
-| Curated agent | Model |
+| Specialist | Model |
 |---|---|
 | `ai-engineer` | `freellmapi/deepseek-v4.1-flash` |
 | `api-documenter` | `freellmapi/qwen3.8-flash-next` |
@@ -174,9 +259,30 @@ a temperature, so the model default applies. Names and models:
 | `security-auditor` | `freellmapi/llama-3.3-70b-instruct` |
 | `test-automator` | `freellmapi/deepseek-v4.1-flash` |
 
+### COMPANY_PULSE: private memory vs shipped seed
+
+The CEO and advisory agents begin each session by reading
+`COMPANY_PULSE.md`, the company's private status memory, through an
+absolute host path. The filled file is personal host memory and must
+never be committed; the shipped `.gitignore` excludes it. This repository
+ships only `config/agents/COMPANY_PULSE.template.md`, a sanitized generic
+seed with placeholders (`{{FOUNDER_NAME}}`, `{{ORG_NAME}}`,
+`{{GITHUB_ORG}}`, `{{OPENCODE_HOME}}`, `{{WORKSPACE_ROOT}}`,
+`{{PROJECT_NAME}}`, `{{SERVER_HOST}}`). It is not an agent, and
+`deploy.sh` deletes every `*.template.md` from the installed agents
+directory, so the seed is never deployed.
+
+Accepted risk: the 27 synced agent markdown files are copied verbatim from
+the owner's live configuration and intentionally carry the founder and
+organization identity plus an absolute host path reference to the private
+pulse file. This is verbatim parity, published with the owner's consent;
+no credentials are present. The constitution (`config/AGENTS.md`) also
+names the founder and organization. Treat these as identity metadata, not
+secrets.
+
 `deploy.sh` also copies `config/AGENTS.md` and the 20 skill directories in
-`config/skills` into the OpenCode config directory, preserving any existing
-`memory/`, `dcp.jsonc`, and `opencode-mem.jsonc` there.
+`config/skills` into the OpenCode config directory, preserving any
+existing `memory/`, `dcp.jsonc`, and `opencode-mem.jsonc` there.
 
 ## MCP servers
 
@@ -274,7 +380,8 @@ hash, never printed). Behavior:
   `OPENCODE_HOME` with mode 600 (`umask 077`). The rendered web unit loads
   it with an absolute `EnvironmentFile=` path; no secret is ever written
   into a unit file.
-- Assets and helpers: `config/AGENTS.md`, the 16 files in `config/agents`,
+- Assets and helpers: `config/AGENTS.md`, the agent markdown files in
+  `config/agents` (any `*.template.md` seed is removed after the copy),
   and the tree under `config/skills` are copied into `OPENCODE_HOME`.
   Existing `memory/`, `dcp.jsonc`, and `opencode-mem.jsonc` are never
   touched. `scripts/new-lab-project` and `scripts/opencode-backup` are
@@ -365,8 +472,7 @@ fold the site block into your main config instead.)
 
 Firewall: `bootstrap-server.sh --check` reports firewall and listener
 state but never changes it. Apply a LAN-only policy yourself, replacing
-`<LAN-CIDR>` with your network (the reference LAN used
-`192.168.100.0/24`):
+`<LAN-CIDR>` with your network:
 
 ```bash
 sudo ufw default deny incoming
@@ -523,6 +629,13 @@ Additional rules:
 - Two MCP packages are deprecated upstream and pinned as accepted risk
   (`github_mcp`, `tokenOptimizer`); they run with the service user's
   privileges and the GitHub one receives the PAT. See the MCP table.
+- Accepted risk: the 27 synced agent markdown files are verbatim copies
+  of the owner's live configuration and carry the founder/organization
+  identity plus an absolute host path reference to the private
+  `COMPANY_PULSE.md`; the constitution (`config/AGENTS.md`) also names the
+  founder and organization. Published with the owner's consent, no
+  credentials present. See
+  [COMPANY_PULSE](#company_pulse-private-memory-vs-shipped-seed).
 - Never commit `opencode.env`, `service.json`, `*.bak.*.secret` files,
   backup keys, archives (`.enc`/`.hmac`/`.meta`), databases, or Caddy
   auth env files. The shipped `.gitignore` excludes these patterns.
@@ -581,10 +694,11 @@ before relying on it:
   Docker service up on loopback port 3001 first, then restart
   `opencode-web.service`.
 - Ollama absent: no shipped agent references the retained Ollama catalog,
-  so `build-resolver` and title generation no longer depend on it. If you
-  repoint an agent at an `ollama/*` model yourself, that agent fails while
-  Ollama is absent; install Ollama and pull the model, or keep the shipped
-  `opencode/subq-savant-1.4-free` routing.
+  and the template routes title generation to
+  `opencode/subq-savant-1.4-free`, so the lab runs fully without Ollama.
+  If you repoint an agent (or the `agents.title` override) at an
+  `ollama/*` model yourself, it fails while Ollama is absent; install
+  Ollama and pull the model, or keep the shipped routing.
 - Old npm `fetch`/`time` 404s: the historical npm packages
   `@modelcontextprotocol/server-fetch` and `@modelcontextprotocol/server-time`
   return 404, so any config still using them fails to connect. The
@@ -597,21 +711,24 @@ before relying on it:
   operator edits. If you run the service outside the shipped unit, keep
   both on the service user's `PATH` yourself.
 - `default_agent` `orchestrator` unresolved: `orchestrator` is
-  plugin-provided (FlowDeck), not one of the 14 core agents and not a
-  curated file. If the plugin install failed (for example offline), the
-  default agent will not resolve although deploy only warns. Re-run
-  `./deploy.sh` with network access (or set `PLUGIN_INSTALL=1`) and check
-  with `opencode debug agents`.
+  plugin-provided (FlowDeck), not one of the 25 agents in the JSON map and
+  not an agent markdown file. If the plugin install failed (for example
+  offline), the default agent will not resolve although deploy only warns.
+  Re-run `./deploy.sh` with network access (or set `PLUGIN_INSTALL=1`) and
+  check with `opencode debug agents`.
 - sqlite path: the sqlite MCP uses `@WORKSPACE_ROOT@/dev.db`, rendered to
   `$WORKSPACE_ROOT/dev.db` (default `$HOME/projects/dev.db`), and the
   filesystem MCP is scoped to the same root. To use a different workspace,
   set `WORKSPACE_ROOT` for `./deploy.sh` (and `PROJECTS_ROOT` for
   `new-lab-project`) and re-deploy; the rendered path then follows.
-- Live narration vs shipped template: the reference live JSON defined 8
-  MCP entries (6 enabled, 2 disabled), while the template ships the
-  canonical 13 enabled entries (11 local pinned + 2 remote-untrusted). If
-  counts differ on your host, the template in
-  `config/opencode.template.json` is the source of truth.
+- Template vs live config: the shipped
+  `config/opencode.template.json` is a sanitized export of the owner's
+  live configuration - the same 25 agents, 2 plugins, and 13 MCP ids -
+  with secrets as `{env:...}` and paths as `@WORKSPACE_ROOT@`. Local
+  paths, secret values, and the model defaults listed under
+  [Model routing](#model-routing) still differ by design. If counts
+  differ on your host, the template is the source of truth for the
+  shipped set.
 - `autoupdate` is `notify` in the template: OpenCode will not silently
   replace the service binary on start; upgrades are operator-driven. When
   you upgrade OpenCode, re-run `./deploy.sh` so the serve-flag probe and
@@ -641,15 +758,16 @@ before relying on it:
 bootstrap-server.sh                       idempotent host provisioning
 deploy.sh                                 render + install + service mgmt
 caddy/opencode-lan.caddy.example          LAN reverse-proxy example
-config/AGENTS.md                          governance instructions
-config/opencode.template.json             sanitized lab configuration
-config/agents/                            16 curated agent files
+config/AGENTS.md                          Vexel Soft constitution (live copy)
+config/opencode.template.json             sanitized config template
+config/agents/                            27 agent markdown files + COMPANY_PULSE seed
 config/skills/                            20 skill directories
 scripts/new-lab-project                   per-project workspace helper
 scripts/opencode-backup                   encrypted backup helper
 systemd/opencode-web.service              web UI service (template)
 systemd/opencode-backup.service           backup oneshot (template)
 systemd/opencode-backup.timer             daily 03:00 timer
+tests/                                     test suites and QA report
 README.md                                 this file
 ARCHITECTURE.md                           design and threat model
 LICENSE                                   MIT

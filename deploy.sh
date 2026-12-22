@@ -216,6 +216,8 @@ copy_config_assets() {
   if [[ -d "$SCRIPT_DIR/config/agents" ]]; then
     mkdir -p -- "$OPENCODE_HOME/agents"
     cp -a -- "$SCRIPT_DIR/config/agents/." "$OPENCODE_HOME/agents/"
+    # Templates are repo-only seeds; never deploy them into the live agents dir.
+    rm -f -- "$OPENCODE_HOME/agents/"*.template.md
   else
     printf 'deploy: warning: config/agents/ not found in repo; skipping\n' >&2
   fi

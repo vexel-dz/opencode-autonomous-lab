@@ -2993,6 +2993,66 @@
     }
   },
   "agent": {
+    "ceo-autopilot": {
+      "description": "Autonomous CEO — turns any idea into a full product across all 6 company departments",
+      "mode": "primary",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.25,
+      "permission": {
+        "*": "allow"
+      }
+    },
+    "ceo-board": {
+      "description": "Executive Board Advisor — 360° business, pricing, legal & Master Prompt strategy (read-only)",
+      "mode": "primary",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.3,
+      "permission": {
+        "*": "deny",
+        "read": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "webfetch": "allow",
+        "websearch": "allow",
+        "memory": "allow",
+        "sequentialThinking": "allow"
+      }
+    },
+    "cto-advisor": {
+      "description": "CTO & Solutions Architect — technical specs & Master Prompts (read-only)",
+      "mode": "primary",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.25,
+      "permission": {
+        "*": "deny",
+        "read": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "webfetch": "allow",
+        "websearch": "allow",
+        "memory": "allow",
+        "sequentialThinking": "allow"
+      }
+    },
+    "venture-strategist": {
+      "description": "Venture & Revenue Strategist — profitable industry ideas & pricing models (read-only)",
+      "mode": "primary",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.35,
+      "permission": {
+        "*": "deny",
+        "read": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "webfetch": "allow",
+        "websearch": "allow",
+        "memory": "allow",
+        "sequentialThinking": "allow"
+      }
+    },
     "build": {
       "description": "Primary Orchestrator & Autonomous Full-Stack Builder",
       "mode": "primary",
@@ -3004,6 +3064,48 @@
       "mode": "primary",
       "model": "freellmapi/llama-3.3-70b-instruct",
       "temperature": 0.3
+    },
+    "market-analyst": {
+      "description": "Market & competitor intelligence analyst",
+      "mode": "subagent",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.3
+    },
+    "finance-pricing": {
+      "description": "Pricing tiers, unit economics & ROI architect",
+      "mode": "subagent",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.25
+    },
+    "legal-compliance": {
+      "description": "Bilingual Arabic/French EULA & privacy counsel",
+      "mode": "subagent",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.2
+    },
+    "product-designer": {
+      "description": "Apple-inspired UI/UX & Vexel Soft brand designer",
+      "mode": "subagent",
+      "model": "freellmapi/deepseek-v4.1-flash",
+      "temperature": 0.25
+    },
+    "growth-marketer": {
+      "description": "Generates sales landing pages & launch campaigns",
+      "mode": "subagent",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.35
+    },
+    "sales-closer": {
+      "description": "Generates formal Devis proposals & WhatsApp sales playbooks",
+      "mode": "subagent",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.3
+    },
+    "customer-success": {
+      "description": "Creates bilingual user manuals & onboarding guides",
+      "mode": "subagent",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.25
     },
     "architect": {
       "description": "System Design, Domain Modeling, ADRs & API Contracts",

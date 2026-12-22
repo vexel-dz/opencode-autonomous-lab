@@ -10,14 +10,18 @@ steps live in `README.md`; this file is the deeper design record.
 
 Shipped by this repository:
 
-- Sanitized configuration template with 14 core agents, tiered model
-  routing, 2 plugins, and 13 enabled MCP servers.
-- Verbatim governance and specialist assets: `config/AGENTS.md`, 16 curated
-  agent files under `config/agents`, and 20 skill directories under
+- Sanitized configuration template with 25 `agent{}` entries (14
+  engineering core agents + 11 company roles), 2 plugins, and 13 enabled
+  MCP servers.
+- Verbatim governance and specialist assets: `config/AGENTS.md` (the
+  Vexel Soft constitution), 27 agent markdown files under `config/agents`
+  (11 company roles + 16 curated specialists), the sanitized
+  `COMPANY_PULSE.template.md` seed, and 20 skill directories under
   `config/skills`.
 - Idempotent provisioning (`bootstrap-server.sh`) and deployment
   (`deploy.sh`), two helper scripts under `scripts/`, three systemd units
-  under `systemd/`, and one Caddy example under `caddy/`.
+  under `systemd/`, one Caddy example under `caddy/`, and the test suites
+  under `tests/`.
 
 Operator-provided on the target host (not installed by this repository):
 
@@ -67,12 +71,12 @@ decisions below trace directly to observed facts on that host:
   though `build-resolver` was routed to it. The template fixes the URL to
   `http://127.0.0.1:11434/v1` and documents the absence as a failure mode
   rather than hiding it.
-- Live MCP narration drifted from disk: the live JSON defined 8 MCP
-  entries (6 enabled, 2 disabled), the old npm `fetch`/`time` packages
-  returned 404, and running servers were partly plugin-injected. The
-  template therefore fixes a canonical set of 13 enabled MCPs, replaces
-  fetch/time with pinned Python packages run via `uvx`, and pins every
-  local package to an exact version.
+- MCP narration drifted from disk at packaging time: the then-live JSON
+  defined 8 MCP entries (6 enabled, 2 disabled), the old npm `fetch`/`time`
+  packages returned 404, and running servers were partly plugin-injected.
+  The template therefore fixes a canonical set of 13 enabled MCPs,
+  replaces fetch/time with pinned Python packages run via `uvx`, and pins
+  every local package to an exact version.
 - Two credentials existed in plaintext on the reference host (in the live
   config and the live unit). They are treated as compromised: they must be
   rotated, and the template references them only as `{env:...}`
@@ -88,6 +92,31 @@ decisions below trace directly to observed facts on that host:
   reference host. Naive credential-pattern greps also hit the security
   skills' own scanner definitions; those are false positives in copied
   reference material, not shipped service credentials.
+- Agent markdown is verbatim too: all 27 files under `config/agents` are
+  byte-identical to the live host, which holds 28 files including the
+  private `COMPANY_PULSE.md`. The repo excludes the pulse and ships a
+  placeholder seed (`COMPANY_PULSE.template.md`) instead. The agent files
+  intentionally carry the founder and organization identity and an
+  absolute host path reference to the pulse file; this is accepted
+  verbatim parity, published with consent, and contains no credentials.
+  The Vexel Soft constitution (`config/AGENTS.md`) also names the founder
+  and organization.
+
+### Template vs live host
+
+`config/opencode.template.json` is a sanitized export of the owner's live
+configuration: the same 25 `agent{}` entries (14 engineering core + 11
+company roles), the same two plugins (`@dv.nghiem/flowdeck`,
+`opencode-mem`), and the same 13 MCP ids. Secrets remain `{env:...}`
+references and the workspace path remains the `@WORKSPACE_ROOT@` sentinel.
+Three model fields are intentionally different so the template stays
+portable:
+
+| Field | Template | Live host | Reason |
+|---|---|---|---|
+| `model` | `freellmapi/qwen3.8-flash-next` | `opencode/subq-savant-1.4-free` | Template keeps the documented gateway default; the host prefers the built-in model. |
+| `small_model` | `freellmapi/qwen3.8-flash-next` | `freellmapi/qwen3.8-flash-next` | Fast small-model work; the values currently agree. |
+| `agents.title.model` | `opencode/subq-savant-1.4-free` | `ollama/qwen2.5-coder:7b` | Ollama is optional and absent by default, so the template must not depend on it. |
 
 ## 3. Component diagram and trust zones
 
@@ -185,20 +214,34 @@ the absolute `EnvironmentFile=` above.
 
 ## 5. Routing, agents, and MCP trust
 
-Tiered routing assigns each agent to the model that can do its job
-reliably: flash-class models for default/small-model and UI/QA/docs work,
-a code-execution model for build/backend and the curated coding
-specialists, the large local-catalog reasoning model for planning,
-architecture, and security review at low temperature, and the built-in
-`opencode/subq-savant-1.4-free` model for data/operations work, build
-fixing, session titles, and the six curated data/operations specialists
-(no `provider{}` entry is needed for a built-in model). Temperatures span
-0.05-0.3 and mirror that intent (0.05 precision roles, 0.3
-creative/planning roles). The hidden built-in `title` agent uses the
-plural `agents.title` override; `small_model` is unchanged, and the core
-`agent` map stays at 14 entries. The Ollama catalog entry is retained as
-an optional offline floor but is unused by shipped agents. Full per-agent
-tables are in `README.md`.
+Routing is per agent by task shape: flash-class models for
+default/small-model and UI/QA/docs work, a code-execution model for
+build/backend and the coding specialists, the large catalog reasoning
+model for planning, architecture, and security review at low temperature,
+and the built-in `opencode/subq-savant-1.4-free` model for data/operations
+work, build fixing, the company roles except `product-designer`, and six
+curated specialists (no `provider{}` entry is needed for a built-in
+model). Temperatures span 0.05-0.35 and mirror that intent (0.05
+precision roles, 0.25-0.35 planning, writing, and advisory roles). The
+hidden built-in `title` agent is overridden through the plural
+`agents.title` key, so the `agent` map stays at 25 entries; section 2 has
+the three portability deltas.
+
+The company topology is six departments under the constitution's NVIDIA
+"Speed of Light" and "Pilot-in-Command" rules. Executive and
+orchestration:
+`ceo-autopilot` (autonomous CEO) plus the plugin-provided `orchestrator`
+default agent that drives `fd-task -> fd-review -> fd-execute ->
+fd-verify -> fd-done`. Advisory board: `ceo-board`, `cto-advisor`,
+`venture-strategist` are read-only primaries (no task/write/edit/bash,
+`permission."*": "deny"` with read-only allows) that only produce Master
+Prompts. Business, finance, legal, and customer success write only
+`docs-business/`; marketing and sales write only `marketing/`;
+engineering, data, operations, and product design write only code
+directories. Each department owns its tree, waves stay at 4-6 files, and
+no two subagents edit one file in a wave. The Ollama catalog entry is an
+optional offline floor that no shipped agent references. Full department
+and per-agent tables are in `README.md`.
 
 MCP trust properties that shape operations:
 
@@ -377,7 +420,7 @@ warning in `README.md`.
 | `uvx`/`npx` missing or not on service `PATH` | `fetch`/`time` and npx-based MCPs fail to start | The rendered web unit ships an explicit `Environment=PATH=` line; bootstrap installs `uv` for the invoking user. Keep the shipped unit, or add the paths yourself if you run the service another way |
 | Old npm fetch/time configs | npm 404 on connect | Template pins Python official packages via `uvx ...==2026.12.18` |
 | Offline first start | `npx`/`uvx` pins cannot resolve; plugin install warns and continues | Pre-warm caches or deploy with network; check `opencode debug agents` for the plugin-provided `orchestrator` |
-| `default_agent` unresolved | Default sessions have no orchestrator | Re-run deploy plugin installation (`PLUGIN_INSTALL=1`) with network; `orchestrator` is plugin-provided, not in the 14-agent map |
+| `default_agent` unresolved | Default sessions have no orchestrator | Re-run deploy plugin installation (`PLUGIN_INSTALL=1`) with network; `orchestrator` is plugin-provided (FlowDeck), not one of the 25 agents in the JSON map |
 | Wrong `WORKSPACE_ROOT` render | sqlite/filesystem MCPs point at the wrong tree (`@WORKSPACE_ROOT@/dev.db`) | Re-deploy with the intended `WORKSPACE_ROOT`; sentinel rendering is validated and placeholder-free |
 | Working directory missing | Web service start can fail when changing into `WorkingDirectory` | Create `WORKSPACE_ROOT` before starting; `new-lab-project` creates its parent |
 | Secret value fails charset/placeholder validation | Deploy exits before writing, value never echoed | Use a real token with allowed characters; re-export and re-run |
